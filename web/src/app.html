@@ -3,6 +3,13 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<script>
+			// iOS zooms into a text field under 16px when it is tapped and stays zoomed, cutting
+			// off the bars' edges; maximum-scale stops that there, and iOS still allows pinch zoom
+			if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+				document.querySelector("meta[name=viewport]").content += ", maximum-scale=1";
+			}
+		</script>
 		<meta name="theme-color" content="#2f2f31" />
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="icon" href="/icons/anki.svg" type="image/svg+xml" />

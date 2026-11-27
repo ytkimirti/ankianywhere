@@ -88,7 +88,10 @@ async function openStorage(): Promise<FileSystemDirectoryHandle> {
         return await navigator.storage.getDirectory();
     } catch (err) {
         // Safari's private browsing, for one
-        throw new Error(`This browser won't let Anki store its data (${String(err)}). Private browsing can cause this.`);
+        console.warn("storage refused", err);
+        throw new Error(
+            "This browser won't let Anki store its data, usually because Private Browsing is on. Open this page in a normal tab.",
+        );
     }
 }
 
