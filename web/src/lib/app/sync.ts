@@ -17,6 +17,7 @@ import {
 import {
     abortMediaSync,
     fullUploadOrDownload,
+    getDeckNames,
     syncCollection,
     syncLogin,
     syncMedia,
@@ -255,13 +256,34 @@ async function syncCollectionInner(auth: SyncAuth): Promise<void> {
     }
     if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
         logSync(tr.syncCollectionComplete());
-        tooltip(tr.syncCollectionComplete());
         if (withMedia) {
             startMediaMonitoring();
+        }
+        const user = getProfileConfig<string | null>("syncUser", null)?.toLowerCase() ?? null;
+        if (getProfileConfig("emptyAccountNoted", null) !== user && await nothingOnEitherSide()) {
+            // once per account, as automatic syncs would repeat it at every start
+            setProfileConfig("emptyAccountNoted", user);
+            await showInfo(EMPTY_ACCOUNT);
+        } else {
+            tooltip(tr.syncCollectionComplete());
         }
         return;
     }
     await fullSync(auth, out.required, withMedia ? out.serverMediaUsn : undefined);
+}
+
+// a new collection matches an account that has never synced, so that sync
+// changes nothing and would otherwise just say it is done, with no decks
+const EMPTY_ACCOUNT = "This AnkiWeb account has no cards. If your cards are in Anki on another device, "
+    + "sync there first and check it uses the same AnkiWeb account, then sync here again.";
+
+async function nothingOnEitherSide(): Promise<boolean> {
+    try {
+        const decks = await getDeckNames({ skipEmptyDefault: true, includeFiltered: true }, { alertOnError: false });
+        return decks.entries.length === 0;
+    } catch {
+        return false;
+    }
 }
 
 async function fullSync(auth: SyncAuth, required: SyncCollectionResponse_ChangesRequired, serverUsn?: number): Promise<void> {
