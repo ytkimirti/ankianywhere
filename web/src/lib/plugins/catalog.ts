@@ -3,7 +3,7 @@
 
 /**
  * Plugins bundled with the app: web-native rebuilds of popular desktop
- * add-ons (web/src/plugins). They are built into the app and cached with it,
+ * add-ons, and a few originals (web/src/plugins). They are built into the app and cached with it,
  * so they work offline, and are installed from Tools > Add-ons as
  * "builtin:<id>".
  */
@@ -16,8 +16,8 @@ export interface CatalogEntry {
     id: string;
     name: string;
     description: string;
-    /** The desktop add-on it is rebuilt from, on AnkiWeb. */
-    ankiwebId: number;
+    /** The desktop add-on it is rebuilt from, on AnkiWeb; none for originals. */
+    ankiwebId?: number;
     load: () => Promise<{ default: Plugin }>;
 }
 
@@ -172,9 +172,16 @@ export const catalog: CatalogEntry[] = [
     {
         id: "remaining-time",
         name: "Remaining time",
-        description: "A bar over the reviewer with the time spent, the time left at your pace and when you will finish.",
+        description:
+            "A bar over the reviewer with the time spent, the time left at your pace and when you will finish.",
         ankiwebId: 1508357010,
         load: () => import("../../plugins/remaining-time"),
+    },
+    {
+        id: "peeking-duck",
+        name: "Peeking Duck",
+        description: "A duck peeks in from the side of the screen every few cards to cheer you on. Click it to quack.",
+        load: () => import("../../plugins/peeking-duck"),
     },
 ];
 

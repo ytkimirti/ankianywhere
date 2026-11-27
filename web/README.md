@@ -149,8 +149,8 @@ shortcuts, and the browser's shortcuts follow at once.
 
 ### Bundled plugins
 
-Rebuilds of the most popular AnkiWeb add-ons that can work in a browser, in
-`src/plugins/`, listed in `src/lib/plugins/catalog.ts` and installed as
+Rebuilds of the most popular AnkiWeb add-ons that can work in a browser, and
+a few originals, in `src/plugins/`, listed in `src/lib/plugins/catalog.ts` and installed as
 `builtin:<id>`. Vite builds each into its own chunk, which the service worker
 precaches like the rest of the app, so they install and run offline.
 
@@ -177,6 +177,7 @@ precaches like the rest of the app, so they install and run offline.
 | `basic-printing` | Basic Printing Support (1025789669) |
 | `progress-bar` | Progress Bar for Anki (1708250053) |
 | `remaining-time` | Remaining time (1508357010) |
+| `peeking-duck` | None: an original. A duck peeks in from the screen's edge every few cards while reviewing |
 
 The note types that `multiple-choice` and `enhanced-cloze` bring keep the
 original add-ons' card templates, in `src/plugins/assets/`, under their
