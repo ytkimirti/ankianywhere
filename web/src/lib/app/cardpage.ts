@@ -11,6 +11,7 @@ import { version } from "$app/environment";
 import { setProtoTransport } from "@generated/post";
 
 import { isCardOrigin } from "../config";
+import type { RelayedMediaFile } from "../media-file";
 import { type AppMessage, applyThemeClasses, type FrameMessage } from "./card-messages";
 import { isEditable, matches } from "./keys";
 
@@ -49,6 +50,189 @@ function applyTheme(): void {
 /** Images that failed to load, which media sync may yet download. */
 const brokenImages = new Set<HTMLImageElement>();
 
+/**
+ * Without a service worker (an app's built-in browser has none), a card's
+ * <img src="cat.jpg"> would load the app's page, so media elements get their
+ * files from the app instead, as blob URLs.
+ */
+let mediaFallback = false;
+const blobUrls = new Map<string, Promise<string | null>>();
+/** Bigger files are left alone: they would be read whole into memory. */
+const MAX_FALLBACK_BYTES = 64 * 1024 * 1024;
+/** How much the files kept as blob URLs may add up to. */
+const KEPT_BYTES = 128 * 1024 * 1024;
+const blobSizes = new Map<string, number>();
+/** Files found too big (or empty), so they are not read again on every retry. */
+const skipped = new Set<string>();
+
+/** The media file a URL names at the site root, as the service worker serves them. */
+function mediaPath(value: string | null): string | null {
+    if (!value) {
+        return null;
+    }
+    let url: URL;
+    try {
+        url = new URL(value, document.baseURI);
+    } catch {
+        return null;
+    }
+    const path = url.pathname;
+    if (url.origin !== location.origin || path.length < 2 || path.indexOf("/", 1) !== -1 || path === location.pathname) {
+        return null;
+    }
+    return path;
+}
+
+function relayMedia(path: string, range: string): Promise<RelayedMediaFile | null> {
+    return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+            channel.port1.close();
+            resolve(event.data as RelayedMediaFile | null);
+        };
+        post({ type: "media", path, range }, [channel.port2]);
+    });
+}
+
+/** A media file from the app, in the ranges it relays (cardframe.ts), or null if missing or too big. */
+async function readMedia(path: string): Promise<Blob | null | "skip"> {
+    const parts: ArrayBuffer[] = [];
+    let type = "";
+    for (let start = 0;;) {
+        const file = await relayMedia(path, `bytes=${start}-`);
+        if (!file) {
+            return null;
+        }
+        if (!file.body) {
+            return file.status === 416 ? "skip" : null;
+        }
+        type = file.headers["Content-Type"] ?? type;
+        parts.push(file.body);
+        if (file.status === 200) {
+            break;
+        }
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(file.headers["Content-Range"] ?? "");
+        if (file.status !== 206 || !range || Number(range[3]) > MAX_FALLBACK_BYTES) {
+            return "skip";
+        }
+        start = Number(range[2]) + 1;
+        if (start >= Number(range[3])) {
+            break;
+        }
+    }
+    return new Blob(parts, { type });
+}
+
+function inUse(url: string): boolean {
+    return [...document.querySelectorAll("[src], [poster]")].some((element) =>
+        element.getAttribute("src") === url || element.getAttribute("poster") === url
+    );
+}
+
+/** Frees the files used longest ago, past the limits, unless a card still shows them. */
+async function trimBlobUrls(): Promise<void> {
+    let total = [...blobSizes.values()].reduce((a, b) => a + b, 0);
+    for (const [path, pending] of [...blobUrls]) {
+        if (blobUrls.size <= 100 && total <= KEPT_BYTES) {
+            break;
+        }
+        const url = await pending;
+        if (!url || inUse(url) || blobUrls.get(path) !== pending) {
+            continue;
+        }
+        blobUrls.delete(path);
+        total -= blobSizes.get(path) ?? 0;
+        blobSizes.delete(path);
+        URL.revokeObjectURL(url);
+    }
+}
+
+function blobUrl(path: string): Promise<string | null> {
+    let url = blobUrls.get(path);
+    if (url) {
+        // most recently used last
+        blobUrls.delete(path);
+        blobUrls.set(path, url);
+        return url;
+    }
+    if (skipped.has(path)) {
+        return Promise.resolve(null);
+    }
+    url = readMedia(path).then((blob) => {
+        if (blob === "skip") {
+            skipped.add(path);
+        }
+        if (!blob || blob === "skip") {
+            // missing until media sync brings it (or too big); ask again then
+            blobUrls.delete(path);
+            return null;
+        }
+        blobSizes.set(path, blob.size);
+        return URL.createObjectURL(blob);
+    }, () => {
+        blobUrls.delete(path);
+        return null;
+    });
+    blobUrls.set(path, url);
+    return url;
+}
+
+async function swapMedia(element: Element, attr: "src" | "poster"): Promise<void> {
+    const path = mediaPath(element.getAttribute(attr));
+    if (!path) {
+        return;
+    }
+    const url = await blobUrl(path);
+    // the card may have moved on, or set another file, while it loaded
+    if (url && element.isConnected && mediaPath(element.getAttribute(attr)) === path) {
+        const media = element instanceof HTMLMediaElement
+            ? element
+            : element.parentElement instanceof HTMLMediaElement
+            ? element.parentElement
+            : null;
+        // a card script may have started it on the URL that cannot load
+        const resume = attr === "src" && !!media && !media.paused;
+        element.setAttribute(attr, url);
+        if (element instanceof HTMLSourceElement) {
+            media?.load();
+        }
+        if (resume) {
+            media!.play().catch(() => {});
+        }
+    }
+    // after the swap, so the file just set counts as in use
+    void trimBlobUrls();
+}
+
+function swapMediaIn(root: Element): void {
+    const elements = [root, ...root.querySelectorAll("img, audio, video, source")];
+    for (const element of elements) {
+        if (element.matches("img[src], audio[src], video[src], source[src]")) {
+            void swapMedia(element, "src");
+        }
+        if (element.matches("video[poster]")) {
+            void swapMedia(element, "poster");
+        }
+    }
+}
+
+function startMediaFallback(): void {
+    mediaFallback = true;
+    new MutationObserver((records) => {
+        for (const record of records) {
+            if (record.type === "attributes") {
+                swapMediaIn(record.target as Element);
+            }
+            for (const node of record.addedNodes) {
+                if (node instanceof Element) {
+                    swapMediaIn(node);
+                }
+            }
+        }
+    }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "poster"] });
+    swapMediaIn(document.documentElement);
+}
+
 async function onAppMessage(message: AppMessage): Promise<void> {
     switch (message?.type) {
         case "run": {
@@ -84,6 +268,9 @@ async function onAppMessage(message: AppMessage): Promise<void> {
                     // setting it again loads it again
                     img.setAttribute("src", src);
                 }
+            }
+            if (mediaFallback) {
+                swapMediaIn(document.documentElement);
             }
             break;
         case "reply": {
@@ -236,6 +423,9 @@ export async function connectCardPage(): Promise<boolean> {
     }
     if (!(await startServiceWorker(false)) || !(await matchAppVersion(params.get("v")))) {
         await new Promise(() => {});
+    }
+    if (!navigator.serviceWorker?.controller) {
+        startMediaFallback();
     }
 
     setProtoTransport(async (method, input, opChangesType) => {

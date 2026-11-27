@@ -9,7 +9,7 @@
 import type { AVTag } from "@generated/anki/card_rendering_pb";
 
 import { VIDEO_EXTENSIONS } from "./files";
-import { mediaUrl } from "./media";
+import { playableMediaUrl } from "./media";
 
 interface Playing {
     stop(): void;
@@ -109,7 +109,7 @@ class AvPlayer {
     /** Plays a URL (eg a recording). */
     playUrl(url: string): void {
         this.stopAndClearQueue();
-        this.queue.push(() => this.startMedia(url, false));
+        this.queue.push(() => this.startMedia(Promise.resolve({ url, release: () => {} }), false));
         this.playNext();
     }
 
@@ -158,10 +158,10 @@ class AvPlayer {
     }
 
     private startFile(filename: string): Playing | null {
-        return this.startMedia(mediaUrl(filename), VIDEO_EXTENSIONS.includes(extension(filename)));
+        return this.startMedia(playableMediaUrl(filename), VIDEO_EXTENSIONS.includes(extension(filename)));
     }
 
-    private startMedia(url: string, isVideo: boolean): Playing {
+    private startMedia(source: Promise<{ url: string; release: () => void } | null>, isVideo: boolean): Playing {
         const element = isVideo ? document.createElement("video") : new Audio();
         let hideVideo: (() => void) | null = null;
         if (element instanceof HTMLVideoElement) {
@@ -169,11 +169,15 @@ class AvPlayer {
             element.playsInline = true;
             hideVideo = showVideo(element);
         }
+        let stopped = false;
+        let release = () => {};
         const playing: Playing = {
             stop: () => {
+                stopped = true;
                 element.pause();
                 element.removeAttribute("src");
                 element.load();
+                release();
                 hideVideo?.();
             },
             togglePause: () => (element.paused ? void element.play() : element.pause()),
@@ -182,18 +186,35 @@ class AvPlayer {
             },
         };
         const done = () => {
+            release();
             hideVideo?.();
             this.finished(playing);
         };
         element.addEventListener("ended", done);
-        element.addEventListener("error", () => {
-            console.warn("could not play", url);
-            done();
-        });
-        element.src = url;
-        element.play().catch((err) => {
-            // autoplay blocked or unsupported format
-            console.warn("playback failed", url, err);
+        void source.then((media) => {
+            if (stopped) {
+                media?.release();
+                return;
+            }
+            if (!media) {
+                console.warn("could not find media to play");
+                done();
+                return;
+            }
+            release = media.release;
+            const url = media.url;
+            element.addEventListener("error", () => {
+                console.warn("could not play", url);
+                done();
+            });
+            element.src = url;
+            element.play().catch((err) => {
+                // autoplay blocked or unsupported format
+                console.warn("playback failed", url, err);
+                done();
+            });
+        }, (err) => {
+            console.warn("could not read media to play", err);
             done();
         });
         return playing;

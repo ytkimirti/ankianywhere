@@ -9,11 +9,31 @@
 
 import { writable } from "svelte/store";
 
+import { readMediaFile } from "../media-file";
+
 export const STATE_CACHE = "ankiweb-state";
 export const PROFILE_KEY = "/__ankiweb/media-profile";
 
 export function mediaUrl(filename: string): string {
     return `/${encodeURIComponent(filename)}`;
+}
+
+/**
+ * A URL that plays a media file even where no service worker serves them (an
+ * app's built-in browser has none, and a first visit may not be controlled
+ * yet): a blob URL then, which `release` frees.
+ */
+export async function playableMediaUrl(filename: string): Promise<{ url: string; release: () => void } | null> {
+    if (navigator.serviceWorker?.controller) {
+        return { url: mediaUrl(filename), release: () => {} };
+    }
+    const file = await readMediaFile(mediaProfile(), mediaUrl(filename), null);
+    if (file?.status !== 200 || !file.body) {
+        return null;
+    }
+    // the stored file has no type, which Safari needs to play it
+    const url = URL.createObjectURL(file.body.slice(0, file.body.size, file.headers["Content-Type"]));
+    return { url, release: () => URL.revokeObjectURL(url) };
 }
 
 /**
