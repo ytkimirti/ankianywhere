@@ -121,6 +121,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
+    /**
+     * Ends editing the active tag. Its input's blur accepts the tag, saves the
+     * tags and picks the next active one. Chromium fires that blur when the
+     * input is removed, Safari and Firefox do not, so blur it while it is
+     * still attached.
+     */
+    function deactivate(): void {
+        const input = active === null ? null : activeInput;
+        active = null;
+        input?.blur();
+    }
+
     export function appendEmptyTag(): void {
         // used by tag badge and tag spacer
         deselect();
@@ -131,7 +143,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
 
         const tagsHadFocus = active === null;
-        active = null;
+        deactivate();
 
         if (tagsHadFocus) {
             decideNextActive();
@@ -166,14 +178,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         await tick();
 
         appendTagAndFocusAt(index, splitOff);
-        active = null;
+        deactivate();
         await tick();
 
         if (index === active) {
             // splitOff tag was rejected
             return;
         }
-        activeInput.setSelectionRange(0, 0);
+        activeInput?.setSelectionRange(0, 0);
     }
 
     function insertTagKeepFocus(index: number): void {
@@ -238,7 +250,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (isLast(index)) {
             if (activeName.length !== 0) {
                 appendTagAndFocusAt(index, "");
-                active = null;
+                deactivate();
             }
             return;
         }
