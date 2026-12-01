@@ -8,6 +8,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { setDeckCollapsed, setTagCollapsed } from "@generated/backend";
     import * as tr from "@generated/ftl";
 
+    import { longPress } from "../long-press";
     import { filterTree, setRootExpanded, type SidebarItem } from "./sidebar";
 
     let {
@@ -96,6 +97,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     focused = item.key;
                     onContextMenu(item, e);
                 }}
+                use:longPress={(e) => {
+                    focused = item.key;
+                    onContextMenu(item, e);
+                }}
             >
                 {#if item.children.length}
                     <button
@@ -172,6 +177,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         white-space: nowrap;
         cursor: pointer;
         user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
         &:hover {
             background: var(--canvas-inset);
         }

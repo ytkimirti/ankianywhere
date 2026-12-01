@@ -6,6 +6,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // desktop's browser/table: a virtualized list of cards or notes
     import { BrowserColumns_Alignment, BrowserRow_Color, type BrowserRow } from "@generated/anki/search_pb";
 
+    import { longPress } from "../long-press";
     import type { BrowserModel } from "./model.svelte";
 
     let {
@@ -203,6 +204,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     onclick={(e) => onRowClick(e, id)}
                     ondblclick={() => onActivate(id)}
                     oncontextmenu={(e) => onRowContextMenu(e, id)}
+                    use:longPress={(e) => onRowContextMenu(e, id)}
                 >
                     {#each columns as column, c (column.key)}
                         {@const cell = row?.cells[c]}
@@ -296,6 +298,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         border-bottom: 1px solid var(--border-subtle);
         cursor: default;
         user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
         &.selected {
             background: var(--selected-bg, color-mix(in srgb, var(--border-focus) 35%, transparent));
         }
