@@ -20,7 +20,11 @@ import { HandlerList } from "$lib/sveltelib/handler-list";
  */
 function safePlaceCaretAfterContent(editable: HTMLElement): void {
     placeCaretAfterContent(editable);
-    restoreSelection(editable, saveSelection(editable)!);
+    // Safari reports no selection inside the field's shadow root here
+    const location = saveSelection(editable);
+    if (location) {
+        restoreSelection(editable, location);
+    }
 }
 
 function restoreCaret(element: HTMLElement, location: SelectionLocation | null): void {
