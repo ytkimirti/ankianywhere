@@ -141,7 +141,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             if (id !== undefined) {
                 model.select(id);
             } else {
-                model.selected = new Set();
+                model.clearSelection();
             }
         } else if (id !== undefined) {
             model.select(id, "toggle");
@@ -166,8 +166,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     async function search(text: string | SearchNode, keepPrompt = false): Promise<void> {
         await saveEditor();
-        // a new search clears the selection, so it ends the selection mode too
-        selecting = false;
+        // a new search clears the selection, so it ends the selection mode too;
+        // cleared first, so a selected row does not open in the editor meanwhile
+        if (selecting) {
+            stopSelecting();
+        }
         let normalized: string;
         try {
             normalized = await model.normalize(text);
@@ -649,7 +652,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             .map((column) => ({
                 label: model.label(column),
                 checked: model.sortColumn === column.key,
-                action: () => void model.setSort(column.key),
+                // choosing the sorted column again keeps its order (Reverse Sort Order flips it)
+                action: () => model.sortColumn !== column.key && void model.setSort(column.key),
             }))
             .sort((a, b) => a.label.localeCompare(b.label));
         const view: MenuEntry[] = [
@@ -1408,11 +1412,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         align-items: center;
         gap: 0.25rem;
         min-height: 52px;
-        padding: max(0.25rem, env(safe-area-inset-top)) max(0.4rem, env(safe-area-inset-right)) 0.15rem
-            max(1rem, env(safe-area-inset-left));
+        // the window pads the sides for the safe area; the hidden window header left the top to the browser
+        padding: max(0.25rem, env(safe-area-inset-top)) 0.4rem 0.15rem 1rem;
         background: var(--canvas-elevated);
         .selecting & {
-            padding-inline-start: max(0.4rem, env(safe-area-inset-left));
+            padding-inline-start: 0.4rem;
         }
     }
 
@@ -1449,7 +1453,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: flex;
         align-items: center;
         gap: 0.35rem;
-        padding: 0.25rem max(0.75rem, env(safe-area-inset-right)) 0.35rem max(0.35rem, env(safe-area-inset-left));
+        padding: 0.25rem 0.75rem 0.35rem 0.35rem;
         background: var(--canvas-elevated);
     }
 
@@ -1493,7 +1497,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         align-items: center;
         justify-content: space-between;
         gap: 0.5rem;
-        padding: 0 max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+        padding: 0 0.75rem 0.5rem;
         border-bottom: 1px solid var(--border-subtle);
         background: var(--canvas-elevated);
     }
@@ -1565,7 +1569,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: max(0.25rem, env(safe-area-inset-top)) 0.25rem 0 max(1rem, env(safe-area-inset-left));
+        padding: max(0.25rem, env(safe-area-inset-top)) 0.25rem 0 1rem;
         background: var(--canvas-elevated);
         h3 {
             margin: 0;
@@ -1589,8 +1593,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         align-items: center;
         gap: 0.1rem;
         min-height: 52px;
-        padding: max(0.25rem, env(safe-area-inset-top)) max(0.25rem, env(safe-area-inset-right)) 0.15rem
-            max(0.25rem, env(safe-area-inset-left));
+        padding: max(0.25rem, env(safe-area-inset-top)) 0.25rem 0.15rem;
         border-bottom: 1px solid var(--border-subtle);
         background: var(--canvas-elevated);
         .back-button {
@@ -1616,8 +1619,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     .action-bar {
         flex: none;
         display: flex;
-        padding: 0 max(0.25rem, env(safe-area-inset-right)) 0 max(0.25rem, env(safe-area-inset-left));
-        padding-bottom: env(safe-area-inset-bottom);
+        padding: 0 0.25rem;
+        // a phone's window pads its bottom for the home indicator; a tablet's leaves it to the bar
+        :global(:where([data-layout="tablet"])) & {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
         border-top: 1px solid var(--border-subtle);
         background: var(--canvas-elevated);
         .action,

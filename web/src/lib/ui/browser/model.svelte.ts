@@ -394,6 +394,7 @@ export class BrowserModel {
     clearSelection(): void {
         this.selected = new Set();
         this.current = null;
+        this.anchor = null;
     }
 
     /** Moves the focus by `delta` rows (or to an end), selecting that row. */

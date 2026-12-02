@@ -73,10 +73,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         };
     });
 
-    // keep the current row in view (previous and next in the editor move it)
+    // keep the current row in view (previous and next in the editor move it);
+    // not while selecting, where taps and Select All move it and the list should stay put
     $effect(() => {
         const index = model.indexOf(model.current);
-        if (index < 0 || !viewport) {
+        if (index < 0 || !viewport || selecting) {
             return;
         }
         const top = index * ROW_HEIGHT;
@@ -225,7 +226,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: flex;
         align-items: center;
         gap: 0.75rem;
-        padding: 0 max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left));
+        padding: 0 1rem;
         border-bottom: 1px solid var(--border-subtle);
         cursor: pointer;
         user-select: none;
