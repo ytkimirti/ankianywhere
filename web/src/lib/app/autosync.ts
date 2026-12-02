@@ -5,23 +5,33 @@
  * When the app syncs on its own while it is open (sync.ts runs it). Desktop
  * only syncs when a profile opens and closes, but a browser tab is seldom
  * closed in a way the page hears of: it is hidden, then frozen or evicted. So
- * the collection also syncs after changes, when the page is hidden, now and
- * then while there are changes, and when it comes back online or into view
- * after a while. It never interrupts the user: not while they review a card in
- * view, nor with a window, dialog, menu or operation open, and never a one-way
- * sync, which needs them to choose.
+ * the collection also syncs when the page is hidden, once changes have rested
+ * a while, and when it comes back online or into view after a while away.
+ *
+ * A sync drops the undo steps, so changes are left to rest for
+ * AUTO_SYNC_QUIET_MS first, giving time to undo a mistake; a long session of
+ * changes still syncs every so often (the preference). Hiding the page syncs
+ * at once, as it may never be shown again. It never interrupts the user: not
+ * while they review a card in view, nor with a window, dialog, menu or
+ * operation open, and never a one-way sync, which needs them to choose.
  */
 
-/** Minutes between syncs while there are changes, unless set in Preferences. */
-export const DEFAULT_AUTO_SYNC_MINUTES = 5;
-/** A sync follows this long after the last change. */
-export const AUTO_SYNC_IDLE_MS = 60_000;
+/** Changes wait this long without another change before they sync, so they can be undone. */
+export const AUTO_SYNC_QUIET_MS = 5 * 60_000;
+/** Minutes changes wait at most during a long session of them, unless set in Preferences. */
+export const DEFAULT_AUTO_SYNC_MINUTES = 15;
+/** The longest wait can be set no shorter than the quiet time. */
+export const MIN_AUTO_SYNC_MINUTES = AUTO_SYNC_QUIET_MS / 60_000;
+/** How often the timer looks for changes that have waited too long. */
+export const AUTO_SYNC_TICK_MS = 60_000;
 /** Once the app is free again after a sync had to wait, it tries this much later. */
 export const AUTO_SYNC_RETRY_MS = 10_000;
-/** Coming back online or into view, it also fetches other devices' changes if it last synced this long ago. */
+/** A sync that hiding started, and that had to wait, tries again this soon: the page may soon be frozen. */
+export const AUTO_SYNC_HIDDEN_RETRY_MS = 300;
+/** Back online or in view after this long away, it also fetches other devices' changes. */
 export const AUTO_SYNC_STALE_MS = 10 * 60_000;
 
-export type AutoSyncTrigger = "idle" | "periodic" | "hidden" | "visible" | "online" | "retry";
+export type AutoSyncTrigger = "idle" | "periodic" | "hidden" | "hiddenRetry" | "visible" | "online" | "retry";
 
 export interface AutoSyncSituation {
     profileOpen: boolean;
@@ -86,11 +96,33 @@ export function autoSyncWanted(
     return options.pull || options.localChanges || options.required === "normal";
 }
 
-/** Minutes from the preference, kept between 1 and 999, or 0 when off. */
+/**
+ * Whether changes made here may sync now, as far as undo goes: the page is
+ * being left, or the user has been away, or the changes have rested long
+ * enough, or have waited `maxWaitMs` during a long session of changes.
+ * Without changes here there is nothing to undo.
+ */
+export function autoSyncDue(options: {
+    trigger: AutoSyncTrigger;
+    pull: boolean;
+    localChanges: boolean;
+    now: number;
+    lastChangeAt: number;
+    firstChangeAt: number;
+    maxWaitMs: number;
+}): boolean {
+    const o = options;
+    if (o.trigger === "hidden" || o.trigger === "hiddenRetry" || o.pull || !o.localChanges) {
+        return true;
+    }
+    return o.now - o.lastChangeAt >= AUTO_SYNC_QUIET_MS || o.now - o.firstChangeAt >= o.maxWaitMs;
+}
+
+/** Minutes from the preference, kept between MIN_AUTO_SYNC_MINUTES and 999, or 0 when off. */
 export function autoSyncMinutesFrom(value: unknown): number {
     const minutes = Math.round(Number(value));
     if (!Number.isFinite(minutes) || minutes <= 0) {
         return 0;
     }
-    return Math.min(minutes, 999);
+    return Math.min(Math.max(minutes, MIN_AUTO_SYNC_MINUTES), 999);
 }

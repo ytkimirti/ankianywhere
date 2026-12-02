@@ -250,6 +250,17 @@ export class Engine {
         return () => this.progressListeners.delete(listener);
     }
 
+    /** How many requests are waiting or running, quiet calls aside. */
+    busyRequests(): number {
+        let count = 0;
+        for (const pending of this.pending.values()) {
+            if (!pending.quiet) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /**
      * Resolves once no request has been waiting or answered for `ms`. Quiet
      * calls don't count: they wait on background work rather than the app.

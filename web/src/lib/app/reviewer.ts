@@ -230,6 +230,11 @@ function moreThorough(a: RefreshNeeded, b: RefreshNeeded): RefreshNeeded {
     return REFRESH_RANK[a] >= REFRESH_RANK[b] ? a : b;
 }
 
+type ReviewerSide = "question" | "answer" | "transition" | null;
+
+/** What the reviewer shows: "transition" while a card is being shown or answered. */
+export const reviewerState = writable<ReviewerSide>(null);
+
 /** Cards shown in the reviewer, for the card info window. */
 export const reviewerCards = writable<{ current: bigint | null; previous: bigint | null }>({
     current: null,
@@ -246,7 +251,19 @@ class Reviewer {
     private context: SchedulingContext | null = null;
     private conf: DeckConfig_Config | null = null;
     private timerStarted = 0;
-    state: "question" | "answer" | "transition" | null = null;
+    private side: ReviewerSide = null;
+    /** Set while a sync runs and the reviewer catches up with it; answers wait for it. */
+    private syncDone: Promise<void> | null = null;
+    private releaseSync: (() => void) | null = null;
+
+    get state(): ReviewerSide {
+        return this.side;
+    }
+
+    set state(side: ReviewerSide) {
+        this.side = side;
+        reviewerState.set(side);
+    }
     private refreshNeeded: RefreshNeeded = null;
     private answeredIds: bigint[] = [];
     private previousCard: Card | null = null;
@@ -333,24 +350,51 @@ class Reviewer {
         }
     }
 
-    /** What a sync could change under the card shown, to compare afterwards (see afterSync). */
+    /**
+     * Called as a sync starts: notes what it could change under the card
+     * shown, to compare afterwards (see afterSync), and holds answers until
+     * then, as the sync drops the study queue an answer updates.
+     */
     async beforeSync(): Promise<string | null> {
+        this.releaseSync?.();
+        this.syncDone = new Promise((resolve) => (this.releaseSync = resolve));
         return this.active && this.card ? await this.cardVersion(this.card.id) : null;
     }
 
     /**
      * A sync drops the study queue and undo, and may change the card shown.
      * Desktop shows the next card after every sync; this keeps the card shown,
-     * and the side shown, when the sync left it as it was, so a sync while the
-     * app was out of view does not lose the user's place.
+     * and the side shown, when the sync left it as it was and it is still the
+     * next one, so a sync while the app was out of view does not lose the
+     * user's place. The queue is built again either way, so answering and
+     * undoing work as before.
      */
     async afterSync(before: string | null): Promise<void> {
-        if (!this.active) {
-            return;
-        }
-        const card = this.card;
-        if (!card || before === null || (await this.cardVersion(card.id)) !== before) {
-            this.refreshNeeded = "queues";
+        try {
+            if (!this.active) {
+                return;
+            }
+            const card = this.card;
+            let keep = !!card && before !== null && (await this.cardVersion(card.id)) === before;
+            if (keep && card) {
+                const queued = await getQueuedCards(
+                    { fetchLimit: 1, intradayLearningOnly: false },
+                    { alertOnError: false },
+                ).catch(() => null);
+                if (queued?.cards[0]?.card?.id === card.id) {
+                    // for the counts; the states shown may have been changed by the deck's custom scheduling
+                    this.queued = queued;
+                } else {
+                    keep = false;
+                }
+            }
+            if (!keep) {
+                this.refreshNeeded = "queues";
+            }
+        } finally {
+            this.releaseSync?.();
+            this.releaseSync = null;
+            this.syncDone = null;
         }
         this.refreshWhenIdle();
     }
@@ -684,6 +728,15 @@ class Reviewer {
         });
         this.state = "transition";
         this.clearAutoAdvanceTimers();
+        if (this.syncDone) {
+            await this.syncDone;
+            if (this.refreshNeeded || get(mainState) !== "review") {
+                // the sync changed the card, or it is no longer next: show what is
+                this.state = "answer";
+                this.refreshWhenIdle();
+                return;
+            }
+        }
         const done = await runOp(() => answerCard(answer, { initiator: this }));
         if (!done) {
             this.state = "answer";

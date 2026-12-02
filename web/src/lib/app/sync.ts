@@ -30,10 +30,13 @@ import { get, writable } from "svelte/store";
 import { BackendError } from "../engine/client";
 import { hooks } from "../plugins/hooks";
 import {
-    AUTO_SYNC_IDLE_MS,
+    AUTO_SYNC_HIDDEN_RETRY_MS,
+    AUTO_SYNC_QUIET_MS,
     AUTO_SYNC_RETRY_MS,
     AUTO_SYNC_STALE_MS,
+    AUTO_SYNC_TICK_MS,
     autoSyncBlock,
+    autoSyncDue,
     autoSyncMinutesFrom,
     type AutoSyncTrigger,
     autoSyncWanted,
@@ -50,7 +53,7 @@ import { onOpChanges } from "./ops";
 import { backupBeforeChange, backupNow, currentProfile, forceMediaResync, getProfileConfig, setProfileConfig } from "./profiles";
 import { requestPersistentStorage, storagePersisted } from "./pwa";
 import { progressState, withProgress } from "./progress";
-import { reviewer } from "./reviewer";
+import { reviewer, reviewerState } from "./reviewer";
 import { closeAllWindows, windows } from "./windows";
 
 /** The toolbar's sync button state. */
@@ -239,28 +242,77 @@ export async function onSync(): Promise<void> {
 
 /**
  * Syncs the collection, then media in the background. A background sync
- * (see autoSync) shows no progress window or dialog: it logs its result and
- * errors to the sync panel, and leaves a one-way sync for the user to choose
- * with the sync button. Otherwise one that is already running is waited for
- * first; closing the profile then still syncs what changed meanwhile.
+ * (see autoSync) shows no progress window or dialog unless the user is
+ * waiting on it: it logs its result and errors to the sync panel, and leaves
+ * a one-way sync for the user to choose with the sync button. Otherwise one
+ * that is already running is waited for first, with its progress shown, and
+ * syncs that ask meanwhile run once; closing the profile then still syncs what
+ * changed meanwhile.
  */
 export async function syncCollectionAndMedia(options: { background?: boolean } = {}): Promise<void> {
-    while (runningSync) {
+    if (runningSync) {
         if (options.background) {
             return;
         }
-        await runningSync;
+        queuedSync ??= (async () => {
+            while (runningSync) {
+                const running = runningSync;
+                await withProgress(() => running, { label: tr.syncChecking(), title: tr.syncChecking(), delay: 0 });
+            }
+            queuedSync = null;
+            await startSync(false);
+        })();
+        return queuedSync;
     }
+    await startSync(!!options.background);
+}
+
+/** A sync asked for while another ran; it runs once that one is done. */
+let queuedSync: Promise<void> | null = null;
+
+async function startSync(background: boolean): Promise<void> {
     const auth = syncAuth();
     if (!auth) {
         return;
     }
-    const run = syncCollectionRun(auth, !!options.background);
+    const run = syncCollectionRun(auth, background);
     runningSync = run;
     try {
         await run;
     } finally {
         runningSync = null;
+    }
+}
+
+/**
+ * The engine answers one request at a time, so what the user does during a
+ * background sync waits for it; once something has waited a moment, the sync
+ * shows its progress, which can cancel it, rather than the app seeming stuck.
+ */
+async function showProgressIfWaitedOn<T>(promise: Promise<T>): Promise<T> {
+    let waitingSince: number | null = null;
+    const timer = setInterval(() => {
+        // the sync itself is one request
+        if (getEngine().busyRequests() <= 1) {
+            waitingSince = null;
+            return;
+        }
+        waitingSince ??= Date.now();
+        if (Date.now() - waitingSince >= 300) {
+            clearInterval(timer);
+            // its errors are the sync's, handled there
+            void withProgress(() => promise.then(() => undefined, () => undefined), {
+                label: tr.syncChecking(),
+                title: tr.syncChecking(),
+                cancellable: true,
+                delay: 0,
+            });
+        }
+    }, 100);
+    try {
+        return await promise;
+    } finally {
+        clearInterval(timer);
     }
 }
 
@@ -298,7 +350,7 @@ async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise
     try {
         const request = () => syncCollection({ auth, syncMedia: withMedia }, { alertOnError: false });
         out = background
-            ? await request()
+            ? await showProgressIfWaitedOn(request())
             : await withProgress(request, {
                 label: tr.syncChecking(),
                 title: tr.syncChecking(),
@@ -747,12 +799,16 @@ async function periodicMediaSync(): Promise<void> {
 
 /** Changes were made since the last sync. */
 let localChanges = false;
-/** When the collection was last known to match AnkiWeb's. */
-let lastSyncAt = 0;
-/** Fetch other devices' changes at the next chance (back in view or online after a while). */
+/** When the last change, and the first since the last sync, were made. */
+let lastChangeAt = 0;
+let firstChangeAt = 0;
+/** When the page was last hidden, and the connection last lost, if it is still. */
+let hiddenAt: number | null = null;
+let offlineAt: number | null = null;
+/** Fetch other devices' changes at the next chance (back after a while away). */
 let wantPull = false;
-/** A sync had to wait for the user; try again once they are done. */
-let deferred = false;
+/** A sync had to wait for the user; "hidden" when hiding started it, so it runs without waiting for changes to rest. */
+let deferred: "hidden" | "changes" | null = null;
 let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -763,11 +819,10 @@ function noteSynced(): void {
     fullSyncPending = false;
     localChanges = false;
     wantPull = false;
-    deferred = false;
-    lastSyncAt = Date.now();
+    deferred = null;
 }
 
-/** Minutes between syncs while the app is open and has changes; 0 when off. */
+/** Minutes changes wait at most during a long session of them; 0 when syncing while open is off. */
 export function autoSyncMinutes(): number {
     return autoSyncMinutesFrom(getProfileConfig<number>("autoSyncMinutes", DEFAULT_AUTO_SYNC_MINUTES));
 }
@@ -778,9 +833,8 @@ export function startAutoSyncTimer(): void {
         clearInterval(autoSyncTimer);
         autoSyncTimer = null;
     }
-    const minutes = autoSyncMinutes();
-    if (minutes > 0) {
-        autoSyncTimer = setInterval(() => void autoSync("periodic"), minutes * 60_000);
+    if (autoSyncMinutes() > 0) {
+        autoSyncTimer = setInterval(() => void autoSync("periodic"), AUTO_SYNC_TICK_MS);
     }
 }
 
@@ -796,8 +850,8 @@ export function stopAutoSyncTimer(): void {
         clearInterval(autoSyncTimer);
         autoSyncTimer = null;
     }
-    localChanges = wantPull = deferred = fullSyncPending = false;
-    lastSyncAt = 0;
+    localChanges = wantPull = fullSyncPending = false;
+    deferred = null;
 }
 
 function blockedBy() {
@@ -811,29 +865,45 @@ function blockedBy() {
             || get(progressState) !== null,
         mainState: get(mainState),
         hidden: document.visibilityState === "hidden",
-        answering: reviewer.state === "transition",
+        answering: get(reviewerState) === "transition",
         fullSyncRequired: get(syncState).required === "full",
     });
 }
 
 /**
- * Syncs the collection in the background if there is something to sync and
- * it interrupts nothing. With `pull`, it also looks for other devices'
- * changes. A sync that has to wait for the user runs once they are done.
+ * Syncs the collection in the background if there is something to sync, the
+ * changes have rested long enough to be undone, and it interrupts nothing.
+ * With `away`, the user is back after a while, so it also looks for other
+ * devices' changes. A sync that has to wait for the user runs once they are
+ * done.
  */
-export async function autoSync(trigger: AutoSyncTrigger): Promise<void> {
-    const away = Date.now() - lastSyncAt >= AUTO_SYNC_STALE_MS;
-    const pull = wantPull || ((trigger === "visible" || trigger === "online") && away);
+export async function autoSync(trigger: AutoSyncTrigger, options: { away?: boolean } = {}): Promise<void> {
+    const pull = wantPull || !!options.away;
+    // hidden mid-answer, the answer is a change yet to be made: try again once it is
+    if ((trigger === "hidden" || trigger === "hiddenRetry") && mustWait(trigger, pull)) {
+        return;
+    }
     if (!autoSyncWanted({ localChanges, required: get(syncState).required, pull })) {
         return;
     }
-    if (mustWait(pull)) {
+    const due = () =>
+        autoSyncDue({
+            trigger,
+            pull,
+            localChanges,
+            now: Date.now(),
+            lastChangeAt,
+            firstChangeAt,
+            maxWaitMs: autoSyncMinutes() * 60_000,
+        });
+    // the timer set at the last change, or the next tick, comes back for it
+    if (!due() || mustWait(trigger, pull)) {
         return;
     }
     // what the app is doing (a backup, a save) finishes first, as the sync
     // would wait behind it in the engine anyway
     await getEngine().waitIdle(300);
-    if (mustWait(pull)) {
+    if (!due() || mustWait(trigger, pull)) {
         return;
     }
     // looking for other devices' changes is a sync, which asks AnkiWeb once
@@ -854,7 +924,7 @@ export async function autoSync(trigger: AutoSyncTrigger): Promise<void> {
         }
     }
     // the user may have started something while it asked
-    if (mustWait(pull)) {
+    if (!due() || mustWait(trigger, pull)) {
         return;
     }
     console.debug(`syncing on its own (${trigger})`);
@@ -862,7 +932,7 @@ export async function autoSync(trigger: AutoSyncTrigger): Promise<void> {
 }
 
 /** True if the sync cannot run now; notes it to run later if it can then. */
-function mustWait(pull: boolean): boolean {
+function mustWait(trigger: AutoSyncTrigger, pull: boolean): boolean {
     const block = blockedBy();
     if (!block) {
         return false;
@@ -871,26 +941,35 @@ function mustWait(pull: boolean): boolean {
         wantPull = true;
     }
     if (WAIT_FOR_USER.has(block)) {
-        deferred = true;
+        deferred = trigger === "hidden" || trigger === "hiddenRetry" ? "hidden" : (deferred ?? "changes");
     }
     return true;
 }
 
-/** Tries a sync that had to wait, a little after the user is done. */
+/**
+ * Tries a sync that had to wait once the user is done: soon for one that
+ * hiding started, as the page may soon be frozen; otherwise a little later,
+ * and only for changes that have rested long enough.
+ */
 function retryWhenFree(): void {
     if (!deferred || retryTimer) {
         return;
     }
+    const block = blockedBy();
+    if (block && WAIT_FOR_USER.has(block)) {
+        // still busy: the next change of screen, window, dialog or card tries again
+        return;
+    }
+    const hidden = deferred === "hidden";
     retryTimer = setTimeout(() => {
         retryTimer = null;
         const block = blockedBy();
         if (block && WAIT_FOR_USER.has(block)) {
-            // still busy: the next change of screen, window or dialog tries again
             return;
         }
-        deferred = false;
-        void autoSync("retry");
-    }, AUTO_SYNC_RETRY_MS);
+        deferred = null;
+        void autoSync(hidden ? "hiddenRetry" : "retry");
+    }, hidden ? AUTO_SYNC_HIDDEN_RETRY_MS : AUTO_SYNC_RETRY_MS);
 }
 
 /** Syncs on open/close when enabled (desktop's maybe_auto_sync_on_open_close). */
@@ -915,7 +994,12 @@ export async function maybeAutoSync(): Promise<void> {
 export function watchForChanges(): void {
     onOpChanges((changes) => {
         if (changes.mtime) {
+            const now = Date.now();
+            if (!localChanges) {
+                firstChangeAt = now;
+            }
             localChanges = true;
+            lastChangeAt = now;
             if (statusTimer) {
                 clearTimeout(statusTimer);
             }
@@ -931,7 +1015,7 @@ export function watchForChanges(): void {
             idleTimer = setTimeout(() => {
                 idleTimer = null;
                 void autoSync("idle");
-            }, AUTO_SYNC_IDLE_MS);
+            }, AUTO_SYNC_QUIET_MS);
         }
     });
     document.addEventListener("visibilitychange", () => {
@@ -940,19 +1024,27 @@ export function watchForChanges(): void {
             hiddenTimer = null;
         }
         if (document.visibilityState === "hidden") {
+            hiddenAt = Date.now();
             // at once: iOS freezes a page soon after the user leaves it
             void autoSync("hidden");
             // not for a quick look at another tab
             hiddenTimer = setTimeout(() => void onHidden(), 2000);
         } else {
-            void autoSync("visible");
+            const away = hiddenAt !== null && Date.now() - hiddenAt >= AUTO_SYNC_STALE_MS;
+            hiddenAt = null;
+            void autoSync("visible", { away });
         }
     });
     // closing the tab or leaving the page, where browsers allow it
     window.addEventListener("pagehide", () => void autoSync("hidden"));
-    window.addEventListener("online", () => void autoSync("online"));
+    window.addEventListener("offline", () => (offlineAt ??= Date.now()));
+    window.addEventListener("online", () => {
+        const away = offlineAt !== null && Date.now() - offlineAt >= AUTO_SYNC_STALE_MS;
+        offlineAt = null;
+        void autoSync("online", { away });
+    });
     // a sync that waited for the user runs once they are done
-    for (const store of [mainState, windows, dialogs, openMenus, progressState, syncState]) {
+    for (const store of [mainState, windows, dialogs, openMenus, progressState, syncState, reviewerState]) {
         store.subscribe(() => retryWhenFree());
     }
 }
