@@ -333,6 +333,39 @@ class Reviewer {
         }
     }
 
+    /** What a sync could change under the card shown, to compare afterwards (see afterSync). */
+    async beforeSync(): Promise<string | null> {
+        return this.active && this.card ? await this.cardVersion(this.card.id) : null;
+    }
+
+    /**
+     * A sync drops the study queue and undo, and may change the card shown.
+     * Desktop shows the next card after every sync; this keeps the card shown,
+     * and the side shown, when the sync left it as it was, so a sync while the
+     * app was out of view does not lose the user's place.
+     */
+    async afterSync(before: string | null): Promise<void> {
+        if (!this.active) {
+            return;
+        }
+        const card = this.card;
+        if (!card || before === null || (await this.cardVersion(card.id)) !== before) {
+            this.refreshNeeded = "queues";
+        }
+        this.refreshWhenIdle();
+    }
+
+    private async cardVersion(cid: bigint): Promise<string | null> {
+        try {
+            const card = await getCard({ cid }, { alertOnError: false });
+            const note = await getNote({ nid: card.noteId }, { alertOnError: false });
+            // not the usn, which the sync gives the changes it sends
+            return `${card.mtimeSecs}:${note.mtimeSecs}`;
+        } catch {
+            return null;
+        }
+    }
+
     cleanup(): void {
         hooks.reviewerWillEnd.run();
         this.active = false;

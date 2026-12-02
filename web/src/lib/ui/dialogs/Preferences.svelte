@@ -11,6 +11,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { onDestroy, onMount } from "svelte";
 
     import { onOpenBackup } from "$web/app/actions";
+    import { autoSyncMinutesFrom, DEFAULT_AUTO_SYNC_MINUTES } from "$web/app/autosync";
     import { askUser, showInfo, showWarning } from "$web/app/dialogs";
     import { requestPersistentStorage, STORAGE_WARNING, storagePersisted } from "$web/app/pwa";
     import { getMeta, getProfileConfig, setMeta, setProfileConfig, setSchemaModified } from "$web/app/profiles";
@@ -23,9 +24,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         uiScale,
     } from "$web/app/settings";
     import {
+        autoSyncMinutes,
         logout,
         mediaSyncLog,
         onSync,
+        startAutoSyncTimer,
         startPeriodicMediaSync,
         syncLoginDialog,
         syncState,
@@ -45,6 +48,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     // profile settings
     let autoSync = $state(getProfileConfig<boolean>("autoSync", true));
+    let syncWhileOpen = $state(autoSyncMinutes() > 0);
+    let syncWhileOpenMinutes = $state(autoSyncMinutes() || DEFAULT_AUTO_SYNC_MINUTES);
     let syncMedia = $state(getProfileConfig<boolean>("syncMedia", true));
     let periodicMedia = $state(getProfileConfig<number>("periodicSyncMediaMinutes", 15) !== 0);
     let customSyncUrl = $state(getProfileConfig<string>("customSyncUrl", ""));
@@ -99,6 +104,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function saveProfile(): void {
         setProfileConfig("autoSync", autoSync);
+        setProfileConfig(
+            "autoSyncMinutes",
+            syncWhileOpen ? autoSyncMinutesFrom(syncWhileOpenMinutes) || DEFAULT_AUTO_SYNC_MINUTES : 0,
+        );
         setProfileConfig("syncMedia", syncMedia);
         setProfileConfig("periodicSyncMediaMinutes", periodicMedia ? 15 : 0);
         setProfileConfig("customSyncUrl", customSyncUrl.trim() || null);
@@ -107,6 +116,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const keys = Object.fromEntries(Object.entries(answerKeys).filter(([, key]) => key));
         setProfileConfig("answerKeys", keys);
         startPeriodicMediaSync();
+        startAutoSyncTimer();
     }
 
     async function save(): Promise<void> {
@@ -400,6 +410,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 <label class="check">
                     <input type="checkbox" bind:checked={autoSync} />
                     {tr.preferencesAutomaticallySyncOnProfileOpenclose()}
+                </label>
+                <label class="check indent">
+                    <input type="checkbox" bind:checked={syncWhileOpen} disabled={!autoSync} />
+                    Also sync while open, soon after changes and when you leave the app
+                </label>
+                <label class="inline indent">
+                    Sync waiting changes every
+                    <input
+                        type="number"
+                        min="1"
+                        max="999"
+                        bind:value={syncWhileOpenMinutes}
+                        disabled={!autoSync || !syncWhileOpen}
+                    />
+                    minutes
                 </label>
                 <label class="check">
                     <input type="checkbox" bind:checked={syncMedia} />

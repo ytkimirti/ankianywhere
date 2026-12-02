@@ -267,5 +267,13 @@ Card HTML can still call `pycmd("myplugin:...")`; handle it with
 - Ctrl+N and Ctrl+W belong to the browser and cannot be used as shortcuts.
 - Media sync runs while the app is otherwise idle and pauses for anything
   else; the periodic media sync only runs from the deck list.
+- A browser tab is rarely closed in a way the page hears of, so besides
+  syncing when a profile opens and closes, the collection syncs on its own
+  while open (`src/lib/app/autosync.ts`): a minute after the last change, when
+  the page is hidden, every 5 minutes while changes wait, and on coming back
+  online or into view after 10 minutes away. It waits while a card is
+  reviewed in view or a window, dialog or menu is open, never runs a one-way
+  sync, and reports errors in the sync panel. Preferences turns it off or
+  sets the interval.
 - Safari has no `credentialless` embedding, so cards there can only show
   images from other sites that send `Cross-Origin-Resource-Policy` headers.

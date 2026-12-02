@@ -29,15 +29,28 @@ import { get, writable } from "svelte/store";
 
 import { BackendError } from "../engine/client";
 import { hooks } from "../plugins/hooks";
+import {
+    AUTO_SYNC_IDLE_MS,
+    AUTO_SYNC_RETRY_MS,
+    AUTO_SYNC_STALE_MS,
+    autoSyncBlock,
+    autoSyncMinutesFrom,
+    type AutoSyncTrigger,
+    autoSyncWanted,
+    DEFAULT_AUTO_SYNC_MINUTES,
+    WAIT_FOR_USER,
+} from "./autosync";
 import { getEngine } from "./backend";
 import { dialogs, errorMessage, openDialog, showInfo, showWarning, tooltip } from "./dialogs";
-import { mainState, reset } from "./main";
+import { mainState, reset, updateUndoActions } from "./main";
 import { mediaArrived } from "./media";
 import { describeMediaSync, type MediaSyncStatus, MediaSyncTracker } from "./mediasync";
+import { openMenus } from "./menus";
 import { onOpChanges } from "./ops";
 import { backupBeforeChange, backupNow, currentProfile, forceMediaResync, getProfileConfig, setProfileConfig } from "./profiles";
 import { requestPersistentStorage, storagePersisted } from "./pwa";
 import { progressState, withProgress } from "./progress";
+import { reviewer } from "./reviewer";
 import { closeAllWindows, windows } from "./windows";
 
 /** The toolbar's sync button state. */
@@ -113,26 +126,36 @@ async function handleSyncError(err: unknown): Promise<void> {
     await showWarning(errorMessage(err));
 }
 
-/** Refreshes the sync button colour (desktop's toolbar sync status check). */
-export async function updateSyncStatus(): Promise<void> {
+/**
+ * Refreshes the sync button colour (desktop's toolbar sync status check),
+ * resolving to what it found, or null if it could not tell.
+ */
+export async function updateSyncStatus(): Promise<"none" | "normal" | "full" | null> {
     const auth = syncAuth();
     if (!auth) {
         syncState.update((s) => ({ ...s, required: "none" }));
-        return;
+        return "none";
     }
     try {
         const out = await syncStatus(auth, { alertOnError: false });
         if (out.newEndpoint) {
             setProfileConfig("currentSyncUrl", out.newEndpoint);
         }
-        const required = out.required === SyncStatusResponse_Required.FULL_SYNC
+        if (out.required === SyncStatusResponse_Required.FULL_SYNC) {
+            fullSyncPending = true;
+        }
+        // with changes here, the backend answers without asking AnkiWeb,
+        // which may already have said a one-way sync is needed
+        const required = fullSyncPending
             ? "full"
             : out.required === SyncStatusResponse_Required.NORMAL_SYNC
             ? "normal"
             : "none";
         syncState.update((s) => ({ ...s, required }));
+        return required;
     } catch (err) {
         console.log("sync status check failed:", errorMessage(err));
+        return null;
     }
 }
 
@@ -191,11 +214,16 @@ export async function logout(): Promise<void> {
     setProfileConfig("syncKey", null);
     setProfileConfig("syncUser", null);
     setProfileConfig("currentSyncUrl", null);
+    fullSyncPending = false;
     await withProgress(() => forceMediaResync()).catch(handleSyncError);
     void updateSyncStatus();
 }
 
 let syncing = false;
+/** A sync found a one-way sync is needed, which only a full sync clears. */
+let fullSyncPending = false;
+/** The collection sync running, if any. */
+let runningSync: Promise<void> | null = null;
 
 /** The toolbar's sync button (desktop's on_sync_button_clicked). */
 export async function onSync(): Promise<void> {
@@ -209,21 +237,51 @@ export async function onSync(): Promise<void> {
     await syncCollectionAndMedia();
 }
 
-export async function syncCollectionAndMedia(): Promise<void> {
+/**
+ * Syncs the collection, then media in the background. A background sync
+ * (see autoSync) shows no progress window or dialog: it logs its result and
+ * errors to the sync panel, and leaves a one-way sync for the user to choose
+ * with the sync button. Otherwise one that is already running is waited for
+ * first; closing the profile then still syncs what changed meanwhile.
+ */
+export async function syncCollectionAndMedia(options: { background?: boolean } = {}): Promise<void> {
+    while (runningSync) {
+        if (options.background) {
+            return;
+        }
+        await runningSync;
+    }
     const auth = syncAuth();
-    if (!auth || syncing) {
+    if (!auth) {
         return;
     }
+    const run = syncCollectionRun(auth, !!options.background);
+    runningSync = run;
+    try {
+        await run;
+    } finally {
+        runningSync = null;
+    }
+}
+
+async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<void> {
     syncing = true;
     syncState.update((s) => ({ ...s, syncing: true }));
     hooks.syncWillStart.run();
+    const reviewing = get(mainState) === "review";
+    const cardBefore = reviewing ? await reviewer.beforeSync() : null;
     try {
-        await syncCollectionInner(auth);
+        await syncCollectionInner(auth, background);
     } finally {
         syncing = false;
         syncState.update((s) => ({ ...s, syncing: false }));
         hooks.syncDidFinish.run();
         reset();
+        // the sync dropped the undo steps and study queue
+        void updateUndoActions();
+        if (reviewing) {
+            void reviewer.afterSync(cardBefore);
+        }
         void updateSyncStatus();
         // the browser is likelier to agree once the site is used
         if (!get(storagePersisted)) {
@@ -232,17 +290,30 @@ export async function syncCollectionAndMedia(): Promise<void> {
     }
 }
 
-async function syncCollectionInner(auth: SyncAuth): Promise<void> {
-    const withMedia = mediaSyncingEnabled();
+async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise<void> {
+    // media syncing occupies the engine, so a background sync from the
+    // reviewer leaves it for later, as the periodic media sync does
+    const withMedia = mediaSyncingEnabled() && !(background && get(mainState) === "review");
     let out;
     try {
-        out = await withProgress(
-            () => syncCollection({ auth, syncMedia: withMedia }, { alertOnError: false }),
-            { label: tr.syncChecking(), title: tr.syncChecking(), cancellable: true, delay: 0 },
-        );
+        const request = () => syncCollection({ auth, syncMedia: withMedia }, { alertOnError: false });
+        out = background
+            ? await request()
+            : await withProgress(request, {
+                label: tr.syncChecking(),
+                title: tr.syncChecking(),
+                cancellable: true,
+                delay: 0,
+            });
     } catch (err) {
-        await handleSyncError(err);
+        await (background ? handleBackgroundSyncError(err) : handleSyncError(err));
         return;
+    }
+    if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
+        // before anything awaits, so changes made after it stay noted
+        noteSynced();
+    } else {
+        fullSyncPending = true;
     }
     setProfileConfig("hostNum", out.hostNumber);
     if (out.newEndpoint) {
@@ -252,13 +323,18 @@ async function syncCollectionInner(auth: SyncAuth): Promise<void> {
         auth.endpoint = out.newEndpoint;
     }
     if (out.serverMessage) {
+        // AnkiWeb's notices about the account, which desktop shows after its automatic syncs too
         await showInfo(out.serverMessage, { html: true });
     }
     if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
-        logSync(tr.syncCollectionComplete());
         if (withMedia) {
             startMediaMonitoring();
         }
+        if (background) {
+            logSync("Synced on its own.");
+            return;
+        }
+        logSync(tr.syncCollectionComplete());
         const user = getProfileConfig<string | null>("syncUser", null)?.toLowerCase() ?? null;
         if (getProfileConfig("emptyAccountNoted", null) !== user && await nothingOnEitherSide()) {
             // once per account, as automatic syncs would repeat it at every start
@@ -269,7 +345,30 @@ async function syncCollectionInner(auth: SyncAuth): Promise<void> {
         }
         return;
     }
+    if (background) {
+        // the sync button turns red; pressing it asks which way
+        syncState.update((s) => ({ ...s, required: "full" }));
+        logSync(FULL_SYNC_WAITS);
+        return;
+    }
     await fullSync(auth, out.required, withMedia ? out.serverMediaUsn : undefined);
+}
+
+const FULL_SYNC_WAITS = "AnkiWeb needs a one-way sync, so syncing on its own has stopped. Press Sync to choose.";
+
+/**
+ * A background sync's errors go to the sync panel, as the user did not ask
+ * for it and will see the sync button still wanting a sync. A login AnkiWeb no
+ * longer accepts is said once, as the key is then dropped and nothing syncs
+ * until the user logs in again.
+ */
+async function handleBackgroundSyncError(err: unknown): Promise<void> {
+    console.warn("automatic sync failed:", errorMessage(err));
+    if (isAuthError(err)) {
+        await handleSyncError(err);
+        return;
+    }
+    logSync(`Syncing on its own failed: ${errorMessage(err)}`);
 }
 
 // a new collection matches an account that has never synced, so that sync
@@ -330,6 +429,7 @@ async function fullSync(auth: SyncAuth, required: SyncCollectionResponse_Changes
     } finally {
         reset();
     }
+    noteSynced();
     logSync(upload ? "Uploaded the collection to AnkiWeb." : "Downloaded the collection from AnkiWeb.");
     if (serverUsn !== undefined) {
         startMediaMonitoring();
@@ -642,6 +742,157 @@ async function periodicMediaSync(): Promise<void> {
     await startMediaSync();
 }
 
+// Syncing on its own while open (see autosync.ts)
+//////////////////////////////////////////////////////////////////////////////
+
+/** Changes were made since the last sync. */
+let localChanges = false;
+/** When the collection was last known to match AnkiWeb's. */
+let lastSyncAt = 0;
+/** Fetch other devices' changes at the next chance (back in view or online after a while). */
+let wantPull = false;
+/** A sync had to wait for the user; try again once they are done. */
+let deferred = false;
+let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let statusTimer: ReturnType<typeof setTimeout> | null = null;
+let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
+
+function noteSynced(): void {
+    fullSyncPending = false;
+    localChanges = false;
+    wantPull = false;
+    deferred = false;
+    lastSyncAt = Date.now();
+}
+
+/** Minutes between syncs while the app is open and has changes; 0 when off. */
+export function autoSyncMinutes(): number {
+    return autoSyncMinutesFrom(getProfileConfig<number>("autoSyncMinutes", DEFAULT_AUTO_SYNC_MINUTES));
+}
+
+/** (Re)starts the timer for the open profile, as it opens or the preference changes. */
+export function startAutoSyncTimer(): void {
+    if (autoSyncTimer) {
+        clearInterval(autoSyncTimer);
+        autoSyncTimer = null;
+    }
+    const minutes = autoSyncMinutes();
+    if (minutes > 0) {
+        autoSyncTimer = setInterval(() => void autoSync("periodic"), minutes * 60_000);
+    }
+}
+
+/** Stops syncing on its own as the profile closes; the next one starts afresh. */
+export function stopAutoSyncTimer(): void {
+    for (const timer of [idleTimer, retryTimer]) {
+        if (timer) {
+            clearTimeout(timer);
+        }
+    }
+    idleTimer = retryTimer = null;
+    if (autoSyncTimer) {
+        clearInterval(autoSyncTimer);
+        autoSyncTimer = null;
+    }
+    localChanges = wantPull = deferred = fullSyncPending = false;
+    lastSyncAt = 0;
+}
+
+function blockedBy() {
+    return autoSyncBlock({
+        profileOpen: !!get(currentProfile),
+        enabled: autoSyncingEnabled() && autoSyncMinutes() > 0,
+        loggedIn: !!getProfileConfig<string | null>("syncKey", null),
+        online: navigator.onLine,
+        syncing: syncing || get(syncState).syncing,
+        busy: get(windows).length > 0 || get(dialogs).length > 0 || get(openMenus).length > 0
+            || get(progressState) !== null,
+        mainState: get(mainState),
+        hidden: document.visibilityState === "hidden",
+        answering: reviewer.state === "transition",
+        fullSyncRequired: get(syncState).required === "full",
+    });
+}
+
+/**
+ * Syncs the collection in the background if there is something to sync and
+ * it interrupts nothing. With `pull`, it also looks for other devices'
+ * changes. A sync that has to wait for the user runs once they are done.
+ */
+export async function autoSync(trigger: AutoSyncTrigger): Promise<void> {
+    const away = Date.now() - lastSyncAt >= AUTO_SYNC_STALE_MS;
+    const pull = wantPull || ((trigger === "visible" || trigger === "online") && away);
+    if (!autoSyncWanted({ localChanges, required: get(syncState).required, pull })) {
+        return;
+    }
+    if (mustWait(pull)) {
+        return;
+    }
+    // what the app is doing (a backup, a save) finishes first, as the sync
+    // would wait behind it in the engine anyway
+    await getEngine().waitIdle(300);
+    if (mustWait(pull)) {
+        return;
+    }
+    // looking for other devices' changes is a sync, which asks AnkiWeb once
+    // and stops there when nothing changed; otherwise the backend tells from
+    // the collection whether there is anything to send, without asking
+    if (!pull) {
+        const required = await updateSyncStatus();
+        if (required === null) {
+            return;
+        }
+        if (required === "none") {
+            localChanges = false;
+            return;
+        }
+        if (required === "full") {
+            logSync(FULL_SYNC_WAITS);
+            return;
+        }
+    }
+    // the user may have started something while it asked
+    if (mustWait(pull)) {
+        return;
+    }
+    console.debug(`syncing on its own (${trigger})`);
+    await syncCollectionAndMedia({ background: true });
+}
+
+/** True if the sync cannot run now; notes it to run later if it can then. */
+function mustWait(pull: boolean): boolean {
+    const block = blockedBy();
+    if (!block) {
+        return false;
+    }
+    if (pull && block !== "off" && block !== "loggedOut") {
+        wantPull = true;
+    }
+    if (WAIT_FOR_USER.has(block)) {
+        deferred = true;
+    }
+    return true;
+}
+
+/** Tries a sync that had to wait, a little after the user is done. */
+function retryWhenFree(): void {
+    if (!deferred || retryTimer) {
+        return;
+    }
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        const block = blockedBy();
+        if (block && WAIT_FOR_USER.has(block)) {
+            // still busy: the next change of screen, window or dialog tries again
+            return;
+        }
+        deferred = false;
+        void autoSync("retry");
+    }, AUTO_SYNC_RETRY_MS);
+}
+
 /** Syncs on open/close when enabled (desktop's maybe_auto_sync_on_open_close). */
 export async function maybeAutoSync(): Promise<void> {
     if (syncAuth() && autoSyncingEnabled() && navigator.onLine) {
@@ -654,17 +905,17 @@ export async function maybeAutoSync(): Promise<void> {
 // Following changes
 //////////////////////////////////////////////////////////////////////////////
 
-let statusTimer: ReturnType<typeof setTimeout> | null = null;
-let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
-
 /**
  * Refreshes the sync button after changes (desktop's update_sync_status on
- * operations that set mtime), and syncs and backs up when the page is hidden,
- * as it may not be shown again: desktop does both when it closes.
+ * operations that set mtime), and syncs on its own: a while after the last
+ * change, when the page is hidden, as it may not be shown again, and when it
+ * is back online or in view. It backs up when hidden as well: desktop does
+ * both when it closes.
  */
 export function watchForChanges(): void {
     onOpChanges((changes) => {
         if (changes.mtime) {
+            localChanges = true;
             if (statusTimer) {
                 clearTimeout(statusTimer);
             }
@@ -674,6 +925,13 @@ export function watchForChanges(): void {
                     void updateSyncStatus();
                 }
             }, 1000);
+            if (idleTimer) {
+                clearTimeout(idleTimer);
+            }
+            idleTimer = setTimeout(() => {
+                idleTimer = null;
+                void autoSync("idle");
+            }, AUTO_SYNC_IDLE_MS);
         }
     });
     document.addEventListener("visibilitychange", () => {
@@ -682,10 +940,21 @@ export function watchForChanges(): void {
             hiddenTimer = null;
         }
         if (document.visibilityState === "hidden") {
+            // at once: iOS freezes a page soon after the user leaves it
+            void autoSync("hidden");
             // not for a quick look at another tab
             hiddenTimer = setTimeout(() => void onHidden(), 2000);
+        } else {
+            void autoSync("visible");
         }
     });
+    // closing the tab or leaving the page, where browsers allow it
+    window.addEventListener("pagehide", () => void autoSync("hidden"));
+    window.addEventListener("online", () => void autoSync("online"));
+    // a sync that waited for the user runs once they are done
+    for (const store of [mainState, windows, dialogs, openMenus, progressState, syncState]) {
+        store.subscribe(() => retryWhenFree());
+    }
 }
 
 /** Whether something the user started (a dialog, an operation, a sync) is still going on. */
@@ -695,18 +964,10 @@ export function appBusy(): boolean {
 
 async function onHidden(): Promise<void> {
     hiddenTimer = null;
-    if (!get(currentProfile) || appBusy() || automaticSuspended) {
+    // after the sync that hiding started
+    await runningSync;
+    if (!get(currentProfile) || appBusy() || automaticSuspended || document.visibilityState !== "hidden") {
         return;
     }
     await backupNow(false).catch((err) => console.warn("backup failed", err));
-    // full syncs need the user, so wait for them to come back; a sync would
-    // also end a review or reload what open windows show, as desktop only
-    // syncs once they are closed
-    if (
-        autoSyncingEnabled() && syncAuth() && navigator.onLine && get(syncState).required === "normal"
-        && document.visibilityState === "hidden" && !appBusy() && get(mainState) !== "review"
-        && get(windows).length === 0
-    ) {
-        await syncCollectionAndMedia();
-    }
 }
