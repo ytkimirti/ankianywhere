@@ -6,8 +6,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // touch screens: the browser's table as a list
     // of two-line rows (the first column, then the others), a finger's size
     import { BrowserRow_Color, type BrowserRow } from "@generated/anki/search_pb";
-    import * as tr from "@generated/ftl";
-
+    
     import { longPress } from "../long-press";
     import type { BrowserModel } from "./model.svelte";
 
@@ -16,12 +15,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         selecting,
         onTap,
         onHold,
+        emptyText,
     }: {
         model: BrowserModel;
         /** Rows show a check mark, and a tap adds or removes a row. */
         selecting: boolean;
         onTap: (id: bigint) => void;
         onHold: (id: bigint) => void;
+        /** Shown when nothing matches the search. */
+        emptyText: string;
     } = $props();
 
     const ROW_HEIGHT = 64;
@@ -103,6 +105,30 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return variable ? `var(${variable})` : undefined;
     }
 
+    /** A tablet's keyboard: the table's arrows, Shift to extend, Enter to open. */
+    function onKeydown(event: KeyboardEvent): void {
+        if (event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        const page = Math.max(1, Math.floor(viewport.clientHeight / ROW_HEIGHT) - 1);
+        const map: Record<string, number | "first" | "last"> = {
+            ArrowDown: 1,
+            ArrowUp: -1,
+            PageDown: page,
+            PageUp: -page,
+            Home: "first",
+            End: "last",
+        };
+        const delta = map[event.key];
+        if (delta !== undefined) {
+            event.preventDefault();
+            model.move(delta, event.shiftKey);
+        } else if ((event.key === "Enter" || event.key === " ") && model.current !== null) {
+            event.preventDefault();
+            onTap(model.current);
+        }
+    }
+
     function meta(row: BrowserRow | undefined): string {
         return row?.cells.slice(1).map((cell) => cell.text.trim()).filter(Boolean).join("  ·  ") ?? "";
     }
@@ -112,15 +138,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     class="touch-list"
     class:selecting
     role="grid"
-    tabindex="-1"
+    tabindex="0"
     aria-rowcount={model.ids.length}
     aria-multiselectable="true"
     bind:this={viewport}
     bind:clientHeight={height}
     onscroll={() => (scrollTop = viewport.scrollTop)}
+    onkeydown={onKeydown}
 >
-    {#if model.ids.length === 0}
-        <p class="empty">{tr.statisticsCards({ cards: 0 })}</p>
+    {#if model.ids.length === 0 && emptyText}
+        <p class="empty">{emptyText}</p>
     {/if}
     <div class="spacer" style:height="{model.ids.length * ROW_HEIGHT}px">
         {#each visible as id, i (id)}
@@ -136,7 +163,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 class:current={!selecting && model.current === id}
                 style:top="{(first + i) * ROW_HEIGHT}px"
                 style:--row-color={color(row)}
-                onclick={() => onTap(id)}
+                onclick={(e) => (e.shiftKey && selecting ? model.select(id, "range") : onTap(id))}
                 onkeydown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
@@ -250,7 +277,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         height: 24px;
         box-sizing: border-box;
         border-radius: 50%;
-        border: 2px solid var(--border-strong, var(--border));
+        border: 2px solid var(--fg-subtle);
         display: flex;
         align-items: center;
         justify-content: center;

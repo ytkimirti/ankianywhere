@@ -6,6 +6,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // phones: the toolbar's links and the menu bar as a tab bar in thumb reach
     import * as tr from "@generated/ftl";
     import * as trq from "@generated/ftl-qt";
+    import { get } from "svelte/store";
 
     import * as actions from "$web/app/actions";
     import { showMainMenu } from "$web/app/mainmenu";
@@ -13,7 +14,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { openMenus } from "$web/app/menus";
     import { currentProfile } from "$web/app/profiles";
     import { mediaSyncLog, onSync, syncPanelOpen, syncState } from "$web/app/sync";
-    import { closeAllWindows, TAB_WINDOWS, tabBarHeight, windows } from "$web/app/windows";
+    import { TAB_WINDOWS, tabBarHeight, windows } from "$web/app/windows";
 
     import refreshSvg from "./refresh.svg?raw";
 
@@ -34,11 +35,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return key ? TAB_WINDOWS[key] ?? null : null;
     });
 
-    /** Back to the decks: the tabs' windows close, Add asking first if it has input. */
+    /**
+     * Back to the decks: the windows close from the front, Add asking first if
+     * it has input; one the user keeps open stops the rest closing behind it.
+     */
     async function decks(): Promise<void> {
-        if (await closeAllWindows()) {
-            moveToState("deckBrowser");
+        for (const win of [...$windows].reverse()) {
+            await win.handle.requestClose();
+            if (get(windows).some((w) => w.id === win.id)) {
+                return;
+            }
         }
+        moveToState("deckBrowser");
     }
 
     const tabs = $derived([

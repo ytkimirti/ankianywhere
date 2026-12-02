@@ -84,8 +84,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // touch screens open the sidebar with their Filter button, leaving the list and editor the room
     let sidebarVisible = $state(wide.matches && getLayout() === "desktop");
     let wideMatches = $state(wide.matches);
-    /** Touch screens narrower than the split view: the list and the editor are separate screens, the sidebar a drawer. */
-    const touchNarrow = () => $layout !== "desktop" && !wideMatches;
     let sidebar: Sidebar | undefined = $state();
     let editorFrame: HTMLIFrameElement | undefined = $state();
     let editorWindow: (Window & Record<string, any>) | null = null;
@@ -114,9 +112,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         untrack(() => win.setHeaderHidden(hidden));
     });
 
-    // the selection's actions take the tab bar's place
+    // the selection's actions take the tab bar's place, and a phone's editor
+    // screen has its own way back, so the tab bar leaves it the room
     $effect(() => {
-        tabBarHidden.set(touch && selecting);
+        tabBarHidden.set(touch && (selecting || (narrow && editing)));
+    });
+
+    // a mouse (a trackpad attached to an iPad) has no Done: it selects as on desktop
+    $effect(() => {
+        if (!touch) {
+            untrack(() => (selecting = false));
+        }
+    });
+
+    // the toggles (suspend, mark, flag) follow the current row, as on desktop:
+    // while selecting it is a selected row, also after Select All or removing it
+    $effect(() => {
+        const selected = model.selected;
+        if (selecting && selected.size && (model.current === null || !selected.has(model.current))) {
+            untrack(() => (model.current = model.selectionInOrder()[0] ?? null));
+        }
     });
     onDestroy(() => tabBarHidden.set(false));
 
@@ -151,6 +166,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     async function search(text: string | SearchNode, keepPrompt = false): Promise<void> {
         await saveEditor();
+        // a new search clears the selection, so it ends the selection mode too
+        selecting = false;
         let normalized: string;
         try {
             normalized = await model.normalize(text);
@@ -584,7 +601,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         toggleSidebar: () => (sidebarVisible = !sidebarVisible),
     };
 
-
     const notetypeCommands = editorNotetypeCommands(
         () => editorWindow,
         async () => {
@@ -644,6 +660,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             { label: "Sort By", submenu: sortable },
             { label: "Reverse Sort Order", action: () => void model.setSort(model.sortColumn) },
             { label: "Columns", submenu: columnItems() },
+            {
+                // the list shows the first column as each row's title (the table drags columns to order them)
+                label: "Title Column",
+                submenu: model.activeColumns
+                    .map((key) => model.column(key))
+                    .filter((column) => !!column)
+                    .map((column, i) => ({
+                        label: model.label(column),
+                        checked: i === 0,
+                        action: () => void model.moveColumn(column.key, 0),
+                    })),
+            },
             { label: trq.qtAccelToggleSidebar().replace(/&/g, ""), action: ctx.toggleSidebar },
         ];
         if (!selecting) {
@@ -756,6 +784,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return ctrl !== event.altKey;
     }
 
+    /** Escape (a tablet's keyboard) leaves the selection mode before it closes the browser. */
+    function onEscapeSelecting(event: KeyboardEvent): void {
+        if (event.key === "Escape" && selecting && get(windows).at(-1)?.handle === win && !event.defaultPrevented) {
+            event.preventDefault();
+            event.stopPropagation();
+            stopSelecting();
+        }
+    }
+
     function onWindowKey(event: KeyboardEvent): void {
         const isTop = get(windows).at(-1)?.handle === win;
         if (!isTop || event.defaultPrevented) {
@@ -809,7 +846,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         if (initialCardId !== undefined) {
             await model.selectCard(initialCardId);
-        } else if (model.ids.length && !touchNarrow()) {
+        } else if (model.ids.length && !narrow) {
             // touch screens with separate list and editor screens start on the list
             model.move("first");
         }
@@ -835,7 +872,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     });
 </script>
 
-<svelte:window onkeydown={onWindowKey} />
+<svelte:window onkeydown={onWindowKey} onkeydowncapture={onEscapeSelecting} />
 
 <div
     class="browser {$layout}"
@@ -941,6 +978,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     type="button"
                     class="sort-button"
                     title="Reverse Sort Order"
+                    aria-label="{sortLabel}, {model.sortBackwards ? 'descending' : 'ascending'}"
                     onclick={() => void model.setSort(model.sortColumn)}
                 >
                     <span class="sort-label">{sortLabel}</span>
@@ -1026,7 +1064,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     items={sidebarItems}
                     onSearch={(item, mods) => {
                         // the drawer gets out of the way of the results
-                        if (touchNarrow()) {
+                        if (narrow) {
                             sidebarVisible = false;
                         }
                         void onSidebarSearch(item, mods);
@@ -1040,6 +1078,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 <TouchList
                     {model}
                     {selecting}
+                    emptyText={busy
+                        ? ""
+                        : model.notesMode
+                        ? tr.browsingNoteCount({ count: 0 })
+                        : tr.statisticsCards({ cards: 0 })}
                     onTap={onTouchRow}
                     onHold={(id) => startSelecting(id)}
                 />
@@ -1120,7 +1163,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </div>
 
     {#if touch && selecting}
-        <nav class="action-bar" aria-label={tr.actionsOptions()}>
+        <div class="action-bar" role="toolbar" aria-label={tr.actionsOptions()}>
             {#snippet action(label: string, icon: string, onclick: (e: MouseEvent) => void, danger = false)}
                 <button type="button" class="action" class:danger disabled={!model.selected.size} {onclick}>
                     <svg viewBox="0 0 24 24" aria-hidden="true">{@html icon}</svg>
@@ -1154,7 +1197,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
                 (e) => void showRowMenu(e, `${model.selected.size} selected`),
             )}
-        </nav>
+        </div>
     {/if}
 </div>
 
@@ -1477,7 +1520,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             -webkit-tap-highlight-color: transparent;
         }
         button[aria-pressed="true"] {
-            background: var(--canvas-elevated);
+            background: color-mix(in srgb, var(--canvas-elevated) 80%, white);
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
             font-weight: 600;
         }
@@ -1614,8 +1657,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    // the split view on a touch screen (a turned iPad): the table and the
-    // sidebar sized for fingers, under the same header
+    // the split view on a touch screen (a turned iPad): the list beside the editor
     .touch:not(.narrow) {
         .touch-view {
             padding-top: 0.15rem;
@@ -1646,6 +1688,30 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .browser:not(.desktop) .editor {
             z-index: 4;
+        }
+    }
+
+    @media (max-height: 499px) {
+        // a landscape phone keeps rows in view: a shorter header, and Cards/Notes
+        // and the sort in the ⋯ menu's View section
+        .touch-header {
+            min-height: 44px;
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: 0;
+        }
+        .subtitle,
+        .touch-view {
+            display: none;
+        }
+        .touch-search {
+            padding-bottom: 0.25rem;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+        // a landscape phone keeps the editor's field in view
+        .editor-header {
+            min-height: 44px;
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: 0;
         }
     }
 
