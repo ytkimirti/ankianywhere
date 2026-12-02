@@ -249,6 +249,8 @@ class Reviewer {
     rendered: Rendered | null = null;
     private queued: QueuedCards | null = null;
     private states: SchedulingStates | null = null;
+    /** The states the queue gave, before custom scheduling changed them. */
+    private baseStates: SchedulingStates | null = null;
     private context: SchedulingContext | null = null;
     private conf: DeckConfig_Config | null = null;
     private timerStarted = 0;
@@ -382,9 +384,18 @@ class Reviewer {
                     { fetchLimit: 1, intradayLearningOnly: false },
                     { alertOnError: false },
                 ).catch(() => null);
-                if (queued?.cards[0]?.card?.id === card.id) {
-                    // for the counts; the states shown may have been changed by the deck's custom scheduling
+                const top = queued?.cards[0];
+                if (queued && top?.card?.id === card.id && top.states) {
                     this.queued = queued;
+                    top.states.current!.customData = top.card.customData;
+                    if (!this.baseStates?.equals(top.states)) {
+                        // the synced deck options give other intervals: answer with those
+                        this.states = top.states;
+                        this.baseStates = top.states.clone();
+                        this.context = top.context ?? this.context;
+                        this.runStateMutationHook();
+                        void this.showEaseButtons();
+                    }
                 } else {
                     keep = false;
                 }
@@ -486,6 +497,7 @@ class Reviewer {
         this.queued = queued;
         this.states = top.states!;
         this.states.current!.customData = top.card!.customData;
+        this.baseStates = this.states.clone();
         this.context = top.context!;
         this.card = top.card!;
         this.timerStarted = Date.now();
@@ -714,19 +726,7 @@ class Reviewer {
         if (!proceed) {
             return;
         }
-        const states = this.states;
-        const rating = [CardAnswer_Rating.AGAIN, CardAnswer_Rating.HARD, CardAnswer_Rating.GOOD, CardAnswer_Rating.EASY][
-            finalEase - 1
-        ];
-        const newState = [states.again, states.hard, states.good, states.easy][finalEase - 1]!;
-        const answer = new CardAnswer({
-            cardId: this.card.id,
-            currentState: states.current,
-            newState,
-            rating,
-            answeredAtMillis: BigInt(Date.now()),
-            millisecondsTaken: Date.now() - this.timerStarted,
-        });
+        const answeredAt = Date.now();
         this.state = "transition";
         this.clearAutoAdvanceTimers();
         if (this.syncDone) {
@@ -738,7 +738,26 @@ class Reviewer {
                 this.refreshWhenIdle();
                 return;
             }
+            // the synced deck options may have given new states
+            await this.statesMutated;
         }
+        const states = this.states;
+        if (!states) {
+            this.state = "answer";
+            return;
+        }
+        const rating = [CardAnswer_Rating.AGAIN, CardAnswer_Rating.HARD, CardAnswer_Rating.GOOD, CardAnswer_Rating.EASY][
+            finalEase - 1
+        ];
+        const newState = [states.again, states.hard, states.good, states.easy][finalEase - 1]!;
+        const answer = new CardAnswer({
+            cardId: this.card.id,
+            currentState: states.current,
+            newState,
+            rating,
+            answeredAtMillis: BigInt(answeredAt),
+            millisecondsTaken: answeredAt - this.timerStarted,
+        });
         const done = await runOp(() => answerCard(answer, { initiator: this }));
         if (!done) {
             this.state = "answer";

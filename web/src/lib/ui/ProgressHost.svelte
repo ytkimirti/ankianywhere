@@ -5,6 +5,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import * as tr from "@generated/ftl";
 
+    import { dialogs } from "$web/app/dialogs";
     import { cancelProgress, progressState } from "$web/app/progress";
 
     let cancelled = $state(false);
@@ -16,7 +17,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     });
 </script>
 
-{#if $progressState}
+<!-- never over a dialog: what the dialog asks may be what the work waits for -->
+{#if $progressState && !$dialogs.length}
     <div class="progress-backdrop">
         <div class="progress-box" role="status" aria-live="polite">
             {#if $progressState.title}

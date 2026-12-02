@@ -471,6 +471,7 @@ export async function connectCardPage(): Promise<boolean> {
         const { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat } = event;
         post({ type: "key", event: { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat } });
     });
+    addEventListener("pointerdown", () => post({ type: "input" }), { capture: true, passive: true });
     post({ type: "hello", version });
     return true;
 }

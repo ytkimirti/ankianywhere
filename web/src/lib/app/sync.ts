@@ -60,11 +60,14 @@ import { reviewer, reviewerState } from "./reviewer";
 import { lastUserInputAt, syncWaiters, waitOnSyncFor, watchUserInput } from "./syncwait";
 import { closeAllWindows, windows } from "./windows";
 
-/** The toolbar's sync button state. */
-export const syncState = writable<{ required: "none" | "normal" | "full"; mediaSyncing: boolean; syncing: boolean }>({
+/** The toolbar's sync button state; `background` while the sync running is one the app started on its own. */
+export const syncState = writable<
+    { required: "none" | "normal" | "full"; mediaSyncing: boolean; syncing: boolean; background: boolean }
+>({
     required: "none",
     mediaSyncing: false,
     syncing: false,
+    background: false,
 });
 
 export const mediaSyncLog = writable<string>("");
@@ -274,17 +277,38 @@ export async function syncCollectionAndMedia(options: { background?: boolean } =
 /** A sync asked for while another ran; it runs once that one is done. */
 let queuedSync: Promise<void> | null = null;
 
+/**
+ * What a sync has to tell the user. One the user started shows it at once; a
+ * background sync keeps it until it is done, so nothing the user does waits
+ * on the sync behind a dialog.
+ */
+type Tell = (show: () => Promise<unknown>) => Promise<void>;
+
 async function startSync(background: boolean): Promise<void> {
     const auth = syncAuth();
     if (!auth) {
         return;
     }
-    const run = syncCollectionRun(auth, background);
+    const notices: (() => Promise<unknown>)[] = [];
+    const tell: Tell = async (show) => {
+        if (background) {
+            notices.push(show);
+        } else {
+            await show();
+        }
+    };
+    const run = syncCollectionRun(auth, background, tell);
     runningSync = run;
+    const stopWatching = background ? showProgressIfWaitedOn(run) : null;
     try {
         await run;
     } finally {
         runningSync = null;
+        // its progress is closed before anything is said
+        await stopWatching?.();
+    }
+    for (const show of notices) {
+        await show();
     }
 }
 
@@ -292,10 +316,13 @@ async function startSync(background: boolean): Promise<void> {
  * The engine answers one request at a time, so what the user does during a
  * background sync waits for it; once something has waited a moment, the sync
  * shows its progress, which can cancel it, rather than the app seeming stuck.
- * Returns a function that stops watching.
+ * The progress closes as the sync ends. Returns a function that stops
+ * watching, resolving once the progress is closed.
  */
-function showProgressIfWaitedOn(startedAt: number, finished: Promise<void>): () => void {
+function showProgressIfWaitedOn(run: Promise<void>): () => Promise<void> {
+    const startedAt = Date.now();
     let waitingSince: number | null = null;
+    let progress: Promise<void> = Promise.resolve();
     const timer = setInterval(() => {
         const waiting = userWaitsOnSync({
             waiters: syncWaiters(),
@@ -311,7 +338,7 @@ function showProgressIfWaitedOn(startedAt: number, finished: Promise<void>): () 
         waitingSince ??= Date.now();
         if (Date.now() - waitingSince >= SYNC_PROGRESS_DELAY_MS) {
             clearInterval(timer);
-            void withProgress(() => finished, {
+            progress = withProgress(() => run, {
                 label: tr.syncChecking(),
                 title: tr.syncChecking(),
                 cancellable: true,
@@ -319,28 +346,28 @@ function showProgressIfWaitedOn(startedAt: number, finished: Promise<void>): () 
             });
         }
     }, 100);
-    return () => clearInterval(timer);
+    return () => {
+        clearInterval(timer);
+        return progress;
+    };
 }
 
-async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<void> {
+async function syncCollectionRun(auth: SyncAuth, background: boolean, tell: Tell): Promise<void> {
     syncing = true;
-    syncState.update((s) => ({ ...s, syncing: true }));
+    syncState.update((s) => ({ ...s, syncing: true, background }));
     hooks.syncWillStart.run();
     if (!background) {
         // the user asked: syncing on its own starts afresh too
         backgroundFailures = 0;
         backoffUntil = 0;
     }
-    let finish: (() => void) | null = null;
-    const finished = new Promise<void>((resolve) => (finish = resolve));
-    const stopWatching = background ? showProgressIfWaitedOn(Date.now(), finished) : null;
     const reviewing = get(mainState) === "review";
     const cardBefore = reviewing ? await reviewer.beforeSync() : null;
     try {
-        await syncCollectionInner(auth, background);
+        await syncCollectionInner(auth, background, tell);
     } finally {
         syncing = false;
-        syncState.update((s) => ({ ...s, syncing: false }));
+        syncState.update((s) => ({ ...s, syncing: false, background: false }));
         hooks.syncDidFinish.run();
         reset();
         // the sync dropped the undo steps and study queue
@@ -349,8 +376,6 @@ async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<v
             // answers wait for this too
             await reviewer.afterSync(cardBefore);
         }
-        stopWatching?.();
-        (finish as (() => void) | null)?.();
         void updateSyncStatus();
         // the browser is likelier to agree once the site is used
         if (!get(storagePersisted)) {
@@ -359,7 +384,7 @@ async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<v
     }
 }
 
-async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise<void> {
+async function syncCollectionInner(auth: SyncAuth, background: boolean, tell: Tell): Promise<void> {
     // media syncing occupies the engine, so a background sync from the
     // reviewer leaves it for later, as the periodic media sync does
     const withMedia = mediaSyncingEnabled() && !(background && get(mainState) === "review");
@@ -375,7 +400,11 @@ async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise
                 delay: 0,
             });
     } catch (err) {
-        await (background ? handleBackgroundSyncError(err) : handleSyncError(err));
+        if (background) {
+            await handleBackgroundSyncError(err, tell);
+        } else {
+            await handleSyncError(err);
+        }
         return;
     }
     if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
@@ -391,9 +420,10 @@ async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise
         // downloads, which the browser follows to a response without its size
         auth.endpoint = out.newEndpoint;
     }
-    if (out.serverMessage) {
+    const serverMessage = out.serverMessage;
+    if (serverMessage) {
         // AnkiWeb's notices about the account, which desktop shows after its automatic syncs too
-        await showInfo(out.serverMessage, { html: true });
+        await tell(() => showInfo(serverMessage, { html: true }));
     }
     if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
         if (withMedia) {
@@ -431,17 +461,19 @@ const FULL_SYNC_WAITS = "AnkiWeb needs a one-way sync, so syncing on its own has
  * longer accepts is said once, as the key is then dropped and nothing syncs
  * until the user logs in again.
  */
-async function handleBackgroundSyncError(err: unknown): Promise<void> {
-    console.warn("automatic sync failed:", errorMessage(err));
+async function handleBackgroundSyncError(err: unknown, tell: Tell): Promise<void> {
+    const message = errorMessage(err);
+    console.warn("automatic sync failed:", message);
+    logSync(`Syncing on its own failed: ${message}`);
     if (isAuthError(err)) {
-        await handleSyncError(err);
+        setProfileConfig("syncKey", null);
+        await tell(() => showWarning(message));
         return;
     }
     // a network that fails or hangs would otherwise hold the app again and again
     backgroundFailures++;
     backoffUntil = Date.now() + autoSyncBackoffMs(backgroundFailures);
     deferred = null;
-    logSync(`Syncing on its own failed: ${errorMessage(err)}`);
 }
 
 // a new collection matches an account that has never synced, so that sync

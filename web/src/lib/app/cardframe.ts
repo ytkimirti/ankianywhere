@@ -287,6 +287,11 @@ export class CardFrame {
                     this.owner.onKey?.(message.event);
                 }
                 break;
+            case "input":
+                // a card script could post these too, which at most shows a
+                // background sync's progress while a request waits on it
+                noteUserInput();
+                break;
             case "escape":
                 // as keys: card scripts can post these too
                 if (document.activeElement === this.iframe && navigator.userActivation?.isActive !== false) {

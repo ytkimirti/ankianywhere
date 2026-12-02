@@ -15,6 +15,8 @@ export type FrameMessage =
     | { type: "call"; id: number; method: string; input: Uint8Array; opChangesType: number }
     | { type: "key"; event: KeyLike & { repeat: boolean } }
     | { type: "escape" }
+    /** The user pressed or touched the card, for what waits on a sync (syncwait.ts). */
+    | { type: "input" }
     /** A media file for the card origin's service worker; answered on the transferred port. */
     | { type: "media"; path: string; range: string | null }
     | { type: "reply"; id: number; value?: unknown; error?: string };

@@ -296,7 +296,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     /** Leaving now would lose work or cut short a sync, import or export. */
     function onBeforeUnload(event: BeforeUnloadEvent): void {
-        if ($syncState.syncing || $progressState || engineBusy() || addCardsHasInput()) {
+        // a sync the app started on its own (as the page hides, say) is no
+        // reason to ask; nor is the engine or progress it occupies
+        const ownSync = $syncState.syncing && $syncState.background;
+        const working = !ownSync && ($syncState.syncing || !!$progressState || engineBusy());
+        if (working || addCardsHasInput()) {
             event.preventDefault();
             event.returnValue = "";
         }
