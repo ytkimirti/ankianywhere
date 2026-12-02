@@ -78,8 +78,11 @@ jobs:
           web/scripts/gen-ts.sh
           web/scripts/vendor.sh
 
+      # the tests resolve $web and @generated through web's generated tsconfig
       - name: Run web tests
-        run: bun test web/tests
+        run: |
+          (cd web && ../node_modules/.bin/svelte-kit sync)
+          bun test web/tests
 
       # Self-hosted copies (web/selfhost) have one domain, so this build shows
       # cards on the app's origin.
