@@ -116,7 +116,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     /** A tablet's keyboard: the table's arrows, Shift to extend, Enter to open. */
     function onKeydown(event: KeyboardEvent): void {
-        if (event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) {
+        // the list or a row in it (a tap focuses the row)
+        if (!viewport.contains(event.target as Node) || event.ctrlKey || event.metaKey || event.altKey) {
             return;
         }
         const page = Math.max(1, Math.floor(viewport.clientHeight / ROW_HEIGHT) - 1);
@@ -173,7 +174,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 class:current={!selecting && model.current === id}
                 style:top="{(first + i) * ROW_HEIGHT}px"
                 style:--row-color={color(row)}
-                onclick={(e) => (e.shiftKey && selecting ? model.select(id, "range") : onTap(id))}
+                onclick={(e) =>
+                    // a tablet's keyboard or trackpad: Shift extends, Cmd/Ctrl adds, as in the table
+                    e.shiftKey
+                        ? model.select(id, "range")
+                        : e.metaKey || e.ctrlKey
+                        ? model.select(id, "toggle")
+                        : onTap(id)}
                 onkeydown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();

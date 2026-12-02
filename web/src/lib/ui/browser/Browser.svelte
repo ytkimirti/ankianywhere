@@ -28,6 +28,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { setSearchInBrowserHandler, setWindowCommands } from "$web/app/frontend";
     import { attachFrame } from "$web/app/host";
     import { getLayout, layout } from "$web/app/layout";
+    import { mainState } from "$web/app/main";
     import { popupMenu, type MenuEntry, type MenuItem } from "$web/app/menus";
     import {
         blankNote,
@@ -40,7 +41,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { getProfileConfig, setProfileConfig } from "$web/app/profiles";
     import { runOp } from "$web/app/run";
     import { isEditable } from "$web/app/shortcuts";
-    import { openWindow, tabBarHeight, tabBarHidden, windows, type WindowHandle } from "$web/app/windows";
+    import { openWindow, tabBarHidden, windows, type WindowHandle } from "$web/app/windows";
     import { hooks } from "$web/plugins/hooks";
 
     import {
@@ -105,6 +106,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
      * shows. Touch and hold on a row starts it.
      */
     let selecting = $state(false);
+    /** A phone outside the reviewer shows the tab bar (App.svelte), which leads away from the browser. */
+    const tabBarExpected = $derived($layout === "phone" && $mainState !== "review");
     const editing = $derived(model.singleSelection !== null && !selecting);
 
     $effect(() => {
@@ -900,7 +903,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     class="text-button"
                     onclick={() =>
                         model.selected.size === model.ids.length && model.ids.length
-                            ? (model.selected = new Set())
+                            ? model.clearSelection()
                             : model.selectAll()}
                 >
                     {model.selected.size === model.ids.length && model.ids.length ? "Deselect All" : trq.qtAccelSelectAll().replace(/&/g, "")}
@@ -920,7 +923,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         <circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" />
                     </svg>
                 </button>
-                {#if !$tabBarHeight}
+                <!-- a phone's tab bar leads away (it may still be measuring itself, just back from the editor) -->
+                {#if !tabBarExpected}
                     <button
                         type="button"
                         class="round-button"
