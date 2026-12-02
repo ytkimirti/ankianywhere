@@ -18,6 +18,7 @@ import hashlib
 import os
 import random
 import shutil
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -35,11 +36,13 @@ ROOT = os.environ.get("ANKIMCP_DIR", "/tmp/ankimcp")
 MAX_OPEN = 8
 Changes = SyncCollectionResponse.ChangesRequired
 
-# Seconds each step may spend waiting, so a call answers well inside the
-# function's 90s limit (vercel.json) instead of timing out mid-change.
-LOCK_WAIT = 15
+# Seconds each step may spend retrying, so a call answers inside the
+# function's 120s limit (vercel.json) instead of timing out mid-change; an
+# attempt that starts near its deadline can still run IO_TIMEOUT past it.
+LOCK_WAIT = 10
 SYNC_BEFORE = 15
-SYNC_AFTER = 30
+SYNC_AFTER = 25
+IO_TIMEOUT = 20
 
 # AnkiWeb's answers that clear up on their own: another device is syncing, or
 # a server hiccup (rslib's Conflict and ServerError, as their English text)
@@ -55,11 +58,12 @@ class UserError(Exception):
 @dataclass
 class Entry:
     uid: str
+    folder: str  # unique to this copy, so a newer copy of the same user never shares it
     col: Collection
     auth: SyncAuth
-    # never synced yet, so it holds nothing but what this server made
-    fresh: bool = True
     closed: bool = False
+    # a send to AnkiWeb broke mid-way during this call, so it may have landed
+    network_failed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -71,10 +75,6 @@ def _user_id(grant: Grant) -> str:
     return hashlib.sha256(grant.hkey.encode()).hexdigest()[:24]
 
 
-def _folder(uid: str) -> str:
-    return os.path.join(ROOT, uid)
-
-
 def _entry(grant: Grant) -> Entry:
     uid = _user_id(grant)
     evicted: list[Entry] = []
@@ -83,18 +83,23 @@ def _entry(grant: Grant) -> Entry:
         if entry:
             _entries.move_to_end(uid)
             return entry
-        shutil.rmtree(_folder(uid), ignore_errors=True)
-        os.makedirs(_folder(uid))
-        col = Collection(os.path.join(_folder(uid), "collection.anki2"))
-        auth = SyncAuth(hkey=grant.hkey, endpoint=grant.endpoint or None, io_timeout_secs=30)
-        entry = _entries[uid] = Entry(uid=uid, col=col, auth=auth)
+        os.makedirs(ROOT, exist_ok=True)
+        folder = tempfile.mkdtemp(prefix=f"{uid}-", dir=ROOT)
+        col = Collection(os.path.join(folder, "collection.anki2"))
+        auth = SyncAuth(hkey=grant.hkey, endpoint=grant.endpoint or None, io_timeout_secs=IO_TIMEOUT)
+        entry = _entries[uid] = Entry(uid=uid, folder=folder, col=col, auth=auth)
         while len(_entries) > MAX_OPEN:
             evicted.append(_entries.popitem(last=False)[1])
-    # closed outside _entries_lock: a call may hold the lock through a long sync
+    # a call may hold an evicted copy's lock through a long sync, so close it
+    # once that call ends, without making this request wait
     for old in evicted:
-        with old.lock:
-            _close(old)
+        threading.Thread(target=_close_when_free, args=(old,), daemon=True).start()
     return entry
+
+
+def _close_when_free(entry: Entry) -> None:
+    with entry.lock:
+        _close(entry)
 
 
 def _close(entry: Entry) -> None:
@@ -109,7 +114,7 @@ def _close(entry: Entry) -> None:
         entry.col.close()
     except Exception:
         pass
-    shutil.rmtree(_folder(entry.uid), ignore_errors=True)
+    shutil.rmtree(entry.folder, ignore_errors=True)
 
 
 def _retryable(err: Exception) -> bool:
@@ -124,6 +129,8 @@ def _sync_once(entry: Entry, deadline: float) -> SyncCollectionResponse:
         try:
             return entry.col.sync_collection(entry.auth, False)
         except (SyncError, NetworkError) as err:
+            if isinstance(err, NetworkError):
+                entry.network_failed = True
             if isinstance(err, SyncError) and err.kind == SyncErrorKind.AUTH:
                 raise UserError(
                     "AnkiWeb rejected this connection's login (the password may have changed). "
@@ -157,21 +164,15 @@ def _sync(entry: Entry, seconds: float) -> bool:
     if out.new_endpoint:
         entry.auth.endpoint = out.new_endpoint
     if out.required in (Changes.NO_CHANGES, Changes.NORMAL_SYNC):
-        entry.fresh = False
         return True
     if out.required == Changes.FULL_UPLOAD:
-        # AnkiWeb's collection is empty. A new account gets this server's empty
-        # collection; a copy made before the user emptied theirs must not
-        # bring the old cards back.
-        if not entry.fresh:
-            raise _Stale()
-        _full_sync(entry, upload=True)
-        entry.fresh = False
-        return True
-    # FULL_DOWNLOAD, or FULL_SYNC after another device changed the collection's
-    # structure: this copy never makes such changes, so AnkiWeb's side wins
+        # AnkiWeb's collection lost its cards while this copy still has some;
+        # uploading would bring back what the user emptied, so start over
+        raise _Stale()
+    # FULL_DOWNLOAD (this copy is new), or FULL_SYNC after another device
+    # changed the collection's structure: this copy never makes such changes,
+    # so AnkiWeb's side wins
     _full_sync(entry, upload=False)
-    entry.fresh = False
     return False
 
 
@@ -194,13 +195,14 @@ def run(grant: Grant, fn: Callable[[Collection], T], *, writes: bool) -> T:
         except _Stale:
             _close(entry)
             if attempt:
-                raise UserError("AnkiWeb keeps asking for a full sync. Nothing was changed.")
+                raise UserError("AnkiWeb asked this server to upload over your collection, which it never does. Nothing was changed.")
         finally:
             entry.lock.release()
     raise AssertionError("unreachable")
 
 
 def _run_locked(entry: Entry, fn: Callable[[Collection], T], writes: bool) -> T:
+    entry.network_failed = False
     try:
         _sync(entry, SYNC_BEFORE)
     except _Stale:
@@ -218,11 +220,12 @@ def _run_locked(entry: Entry, fn: Callable[[Collection], T], writes: bool) -> T:
         # a tool that fails partway must not leave half its changes behind
         _close(entry)
         raise
+    entry.network_failed = False
     try:
         synced = _sync(entry, SYNC_AFTER)
     except Exception as err:
         _close(entry)
-        if isinstance(err, NetworkError):
+        if entry.network_failed:
             # the connection broke, maybe after AnkiWeb took the change
             raise UserError(
                 f"The connection to AnkiWeb broke while saving ({err}), so the change may or may not "

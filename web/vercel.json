@@ -3,7 +3,7 @@
     "cleanUrls": false,
     "trailingSlash": false,
     "functions": {
-        "api/mcp.py": { "maxDuration": 90, "excludeFiles": "{_app/**,_anki/**,engine/**,screenshots/**,*.html,*.js,*.css,*.png,*.svg,*.ico,*.webmanifest}" }
+        "api/mcp.py": { "maxDuration": 120, "excludeFiles": "{_app/**,_anki/**,engine/**,screenshots/**,*.html,*.js,*.css,*.png,*.svg,*.ico,*.webmanifest}" }
     },
     "rewrites": [
         {

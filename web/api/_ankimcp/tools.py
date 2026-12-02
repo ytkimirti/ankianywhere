@@ -7,6 +7,7 @@ through the same library desktop Anki uses."""
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import sqlite3
 import time
@@ -165,6 +166,35 @@ def _note_ids(col: Collection, args: dict[str, Any]) -> list[int]:
     raise UserError("Pass note_ids or query.")
 
 
+def _tags(value: Any) -> list[str]:
+    """Tags as a list; clients also send one space-separated string, or a list
+    encoded as a JSON string."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                return _tags(json.loads(text))
+            except ValueError:
+                pass
+        return text.split()
+    if isinstance(value, list):
+        return [tag for item in value for tag in str(item).split()]
+    raise UserError("tags must be a list of strings")
+
+
+def _num(args: dict[str, Any], key: str, default: float) -> float:
+    """An optional number; clients send null for "not given"."""
+    value = args.get(key)
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise UserError(f"{key} must be a number") from None
+
+
 def _fill(note: Note, fields: dict[str, str] | list[str]) -> None:
     if isinstance(fields, list):
         if len(fields) > len(note.keys()):
@@ -234,8 +264,8 @@ def get_overview(col: Collection, args: dict[str, Any]):
     },
 )
 def search(col: Collection, args: dict[str, Any]):
-    limit = min(int(args.get("limit", 50)), MAX_ROWS)
-    offset = int(args.get("offset", 0))
+    limit = min(int(_num(args, "limit", 50)), MAX_ROWS)
+    offset = int(_num(args, "offset", 0))
     limit = max(1, limit)
     offset = max(0, offset)
     if args.get("kind") == "cards":
@@ -284,13 +314,13 @@ def card_history(col: Collection, args: dict[str, Any]):
     {"properties": {"days": {"type": "integer", "default": 30, "maximum": 3650}, "query": {"type": "string"}}},
 )
 def review_stats(col: Collection, args: dict[str, Any]):
-    days = min(int(args.get("days", 30)), 3650)
+    days = max(1, min(int(_num(args, "days", 30)), 3650))
     cutoff = (col.sched.day_cutoff - days * 86400) * 1000
     where = ""
     if args.get("query"):
         cids = col.find_cards(args["query"])
         if not cids:
-            return {"days": [], "note": "no cards match"}
+            return {"total_reviews": 0, "days_studied": 0, "per_day": [], "note": "no cards match"}
         where = f" and cid in ({','.join(str(c) for c in cids)})"
     rows = col.db.all(
         f"""select (? - id/1000 - 1) / 86400 as day, count(), sum(time)/1000,
@@ -312,6 +342,14 @@ def review_stats(col: Collection, args: dict[str, Any]):
     return {"total_reviews": total, "days_studied": len(per_day), "per_day": per_day}
 
 
+def _cell(value: Any) -> Any:
+    if isinstance(value, str):
+        return _short(value, 300)
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes of binary data>"
+    return value
+
+
 SQL_HELP = (
     "Tables: notes(id, mid=note type id, mod, tags, flds = fields joined by \\x1f, sfld), "
     "cards(id, nid, did, ord, type 0new/1learn/2review/3relearn, queue -3..4, due, ivl, factor, reps, lapses, flags, odue, odid), "
@@ -325,6 +363,8 @@ def sql_query(col: Collection, args: dict[str, Any]):
     conn = sqlite3.connect(f"file:{col.path}?mode=ro", uri=True)
     try:
         conn.execute("pragma query_only = 1")
+        # no single value (a randomblob(), a huge concatenation) may eat the instance's memory
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 2_000_000)
         conn.create_collation("unicase", lambda a, b: (a.casefold() > b.casefold()) - (a.casefold() < b.casefold()))
         allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
@@ -345,7 +385,7 @@ def sql_query(col: Collection, args: dict[str, Any]):
         columns = [d[0] for d in cur.description or []]
         return {
             "columns": columns,
-            "rows": [[_short(v, 300) if isinstance(v, str) else v for v in row] for row in rows[:MAX_ROWS]],
+            "rows": [[_cell(v) for v in row] for row in rows[:MAX_ROWS]],
             "truncated": len(rows) > MAX_ROWS,
         }
     finally:
@@ -390,7 +430,7 @@ def add_notes(col: Collection, args: dict[str, Any]):
                 raise UserError("fields must be an object keyed by field name, or a list")
             note = col.new_note(_note_type(col, spec.get("note_type") or "Basic"))
             _fill(note, spec["fields"])
-            note.tags = list(spec.get("tags") or [])
+            note.tags = _tags(spec.get("tags"))
             state = note.fields_check()
             if state == 1:
                 raise UserError("the first field is empty")
@@ -436,10 +476,10 @@ def update_notes(col: Collection, args: dict[str, Any]):
         if spec.get("fields"):
             _fill(note, spec["fields"])
         if spec.get("tags") is not None:
-            note.tags = list(spec["tags"])
-        for tag in spec.get("add_tags") or []:
+            note.tags = _tags(spec["tags"])
+        for tag in _tags(spec.get("add_tags")):
             note.add_tag(tag)
-        for tag in spec.get("remove_tags") or []:
+        for tag in _tags(spec.get("remove_tags")):
             note.remove_tag(tag)
         notes.append(note)
     col.update_notes(notes)
@@ -616,7 +656,7 @@ def manage_decks(col: Collection, args: dict[str, Any]):
 )
 def manage_tags(col: Collection, args: dict[str, Any]):
     action = args["action"]
-    tags = " ".join(args.get("tags") or [])
+    tags = " ".join(_tags(args.get("tags")))
     if action in ("add", "remove"):
         if not tags:
             raise UserError("pass tags")
@@ -706,7 +746,7 @@ def answer_card(col: Collection, args: dict[str, Any]):
             new_state=new_state,
             rating=rating - 1,
             answered_at_millis=int(time.time() * 1000),
-            milliseconds_taken=int(min(max(float(args.get("seconds", 10)), 1), 60) * 1000),
+            milliseconds_taken=int(min(max(_num(args, "seconds", 10), 1), 60) * 1000),
         )
     )
     after = col.get_card(card.id)
