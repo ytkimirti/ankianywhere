@@ -33,7 +33,8 @@ from anki.sync_pb2 import SyncAuth, SyncCollectionResponse
 from .tokens import Grant
 
 ROOT = os.environ.get("ANKIMCP_DIR", "/tmp/ankimcp")
-MAX_OPEN = 8
+# copies kept per instance; large collections take 100+ MB of the ~500 MB /tmp
+MAX_OPEN = 4
 Changes = SyncCollectionResponse.ChangesRequired
 
 # Seconds each step may spend retrying, so a call answers inside the

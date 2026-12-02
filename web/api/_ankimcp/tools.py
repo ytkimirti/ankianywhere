@@ -90,6 +90,18 @@ def _coerce(key: str, spec: dict[str, Any], value: Any) -> Any:
             value = [part for part in re.split(r"[,\s]+", text) if part]
     if kind == "array" and not isinstance(value, list):
         raise UserError(f"{key} must be a list")
+    items = spec.get("items", {})
+    if kind == "array" and items.get("type") == "object" and "properties" in items:
+        allowed = set(items["properties"])
+        for i, item in enumerate(value):
+            if not isinstance(item, dict):
+                raise UserError(f"{key}[{i}] must be an object")
+            unknown = sorted(set(item) - allowed)
+            if unknown:
+                raise UserError(f"{key}[{i}] has unknown key(s) {unknown}; allowed: {sorted(allowed)}")
+            missing = [k for k in items.get("required", []) if item.get(k) is None]
+            if missing:
+                raise UserError(f"{key}[{i}] is missing {missing}")
     if kind == "array" and spec.get("items", {}).get("type") == "integer":
         try:
             return [int(item) for item in value]
@@ -97,9 +109,12 @@ def _coerce(key: str, spec: dict[str, Any], value: Any) -> Any:
             raise UserError(f"{key} must be a list of whole numbers") from None
     if kind == "integer":
         try:
-            return int(value)
+            number = float(value)
         except (TypeError, ValueError):
             raise UserError(f"{key} must be a whole number") from None
+        if not number.is_integer():
+            raise UserError(f"{key} must be a whole number")
+        return int(number)
     if kind == "number":
         try:
             return float(value)
@@ -145,6 +160,8 @@ def _text(html: str) -> str:
 
 def _deck_id(col: Collection, name: str, create: bool = False) -> int:
     """create also means cards go there, which a filtered deck can't take."""
+    if not isinstance(name, str) or not name.strip():
+        raise UserError("deck name can't be empty")
     did = col.decks.id_for_name(name)
     if did is None:
         if not create:
@@ -264,12 +281,12 @@ def _fill(note: Note, fields: dict[str, str] | list[str]) -> None:
         if len(fields) > len(note.keys()):
             raise UserError(f"Too many fields: this note type has {note.keys()}")
         for i, value in enumerate(fields):
-            note.fields[i] = value
+            note.fields[i] = "" if value is None else str(value)
         return
     for key, value in fields.items():
         if key not in note:
             raise UserError(f"No field {key!r}; this note type has {note.keys()}")
-        note[key] = value
+        note[key] = "" if value is None else str(value)
 
 
 SEARCH_HELP = (
@@ -496,12 +513,17 @@ def add_notes(col: Collection, args: dict[str, Any]):
             _fill(note, spec["fields"])
             note.tags = _tags(spec.get("tags"))
             state = note.fields_check()
-            if state == 1:
+            if state == 4:
+                raise UserError("{{c1::...}} only works in a Cloze note type; set note_type to Cloze")
+            if state == 5 and not note.cloze_numbers_in_fields():
+                # Anki returns 5 (a cloze outside the cloze field) before its other checks
+                state = 3
+            if state == 1 or not note.fields[0].strip():
                 raise UserError("the first field is empty")
             if state == 2 and not args.get("allow_duplicates"):
                 raise UserError("a note with this first field already exists")
             if state == 3:
-                raise UserError("cloze note has no {{c1::...}} deletion")
+                raise UserError("cloze note has no {{c1::...}} deletion in its cloze field")
             col.add_note(note, _deck_id(col, spec["deck"], create=True))
             results.append({"note_id": note.id, "cards": len(note.card_ids())})
         except Exception as err:  # one bad note must not undo the others
@@ -535,13 +557,16 @@ def add_notes(col: Collection, args: dict[str, Any]):
 )
 def update_notes(col: Collection, args: dict[str, Any]):
     notes: dict[int, Note] = {}
+    originals: dict[int, tuple[list[str], list[str]]] = {}
     for spec in args["notes"]:
         if not isinstance(spec, dict) or spec.get("note_id") is None:
             raise UserError("each item needs a note_id")
         nid = int(spec["note_id"])
         # the same note listed twice gets both edits
-        note = notes.get(nid) or col.get_note(nid)
-        notes[nid] = note
+        note = notes.get(nid)
+        if note is None:
+            note = notes[nid] = col.get_note(nid)
+            originals[nid] = (list(note.fields), sorted(note.tags))
         if spec.get("fields"):
             if not isinstance(spec["fields"], dict):
                 raise UserError("fields must be an object keyed by field name")
@@ -552,15 +577,18 @@ def update_notes(col: Collection, args: dict[str, Any]):
             note.add_tag(tag)
         for tag in _tags(spec.get("remove_tags")):
             note.remove_tag(tag)
-    col.update_notes(list(notes.values()))
-    return {"updated": len(notes)}
+    changed = [n for n in notes.values() if (n.fields, sorted(n.tags)) != originals[n.id]]
+    if changed:
+        col.update_notes(changed)
+    return {"updated": len(changed), "unchanged": len(notes) - len(changed)}
 
 
 @tool("delete_notes", "Deletes notes and all their cards and review history. Confirm with the user first.", {"properties": {"note_ids": IDS}, "required": ["note_ids"]}, writes=True, destructive=True)
 def delete_notes(col: Collection, args: dict[str, Any]):
-    if not args["note_ids"]:
-        return {"deleted": 0}
-    return {"deleted": col.remove_notes(args["note_ids"]).count}
+    nids = _note_ids(col, args) if args["note_ids"] else []
+    if not nids:
+        return {"deleted_notes": 0, "deleted_cards": 0}
+    return {"deleted_notes": len(nids), "deleted_cards": col.remove_notes(nids).count}
 
 
 @tool(
@@ -691,6 +719,8 @@ def manage_decks(col: Collection, args: dict[str, Any]):
         new, rev = args.get("new_per_day"), args.get("reviews_per_day")
         if new is None and rev is None:
             raise UserError("set_limits needs new_per_day and/or reviews_per_day")
+        if any(v is not None and v < 0 for v in (new, rev)):
+            raise UserError("limits can't be negative")
         if args.get("scope") == "preset":
             if new is not None:
                 conf["new"]["perDay"] = int(new)
@@ -767,12 +797,10 @@ def _buttons(col: Collection, states) -> dict[str, str]:
     "study_next",
     "Gets the next card due for review in a deck (or the current deck), as plain text: question, answer, and the next interval each rating would give. Show the question, let the user answer, then call answer_card.",
     {"properties": {"deck": {"type": "string"}}},
-    # picking the deck touches the current-deck setting, which must be synced at once
-    writes=True,
 )
 def study_next(col: Collection, args: dict[str, Any]):
     previous = col.decks.get_current_id()
-    if args.get("deck"):
+    if args.get("deck") and _deck_id(col, args["deck"]) != previous:
         # the queue follows the current deck; put the user's choice back after
         col.decks.select(_deck_id(col, args["deck"]))
     try:

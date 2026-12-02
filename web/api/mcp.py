@@ -80,7 +80,8 @@ def _error(id_: Any, code: int, message: str) -> dict[str, Any]:
 
 
 async def _call_tool(grant: tokens.Grant, params: dict[str, Any]) -> dict[str, Any]:
-    tool = TOOLS.get(params.get("name", ""))
+    name = params.get("name")
+    tool = TOOLS.get(name) if isinstance(name, str) else None
     if not tool:
         return {"content": [{"type": "text", "text": f"Unknown tool {params.get('name')!r}"}], "isError": True}
     try:
@@ -105,6 +106,8 @@ async def _handle(grant: tokens.Grant, msg: Any) -> dict[str, Any] | None:
     id_, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
     if "id" not in msg:
         return None  # notification
+    if not isinstance(params, dict):
+        return _error(id_, -32602, "params must be an object")
     if method == "initialize":
         asked = params.get("protocolVersion")
         return _result(
