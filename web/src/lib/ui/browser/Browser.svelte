@@ -70,8 +70,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let sidebarItems = $state.raw<SidebarItem[]>([]);
     const wide = matchMedia("(min-width: 900px)");
     let sidebarVisible = $state(wide.matches);
+    let wideMatches = $state(wide.matches);
     /** Touch screens narrower than the split view: the list and the editor are separate screens, the sidebar a drawer. */
-    const touchNarrow = () => $layout !== "desktop" && !wide.matches;
+    const touchNarrow = () => $layout !== "desktop" && !wideMatches;
     let sidebar: Sidebar | undefined = $state();
     let editorFrame: HTMLIFrameElement | undefined = $state();
     let editorWindow: (Window & Record<string, any>) | null = null;
@@ -91,7 +92,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let menuRow = $state.raw<bigint | null>(null);
     const editing = $derived(model.singleSelection !== null && model.singleSelection !== menuRow);
     $effect(() => {
-        if (menuRow !== null && model.singleSelection !== menuRow) {
+        // the split view (a turned iPad, a wider window) shows the list and the editor together
+        if (menuRow !== null && (model.singleSelection !== menuRow || !touchNarrow())) {
             menuRow = null;
         }
     });
@@ -665,6 +667,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             return true;
         };
         setSearchInBrowserHandler((node) => void search(node));
+        const onWide = () => (wideMatches = wide.matches);
+        wide.addEventListener("change", onWide);
+        cleanups.push(() => wide.removeEventListener("change", onWide));
         setWindowCommands(win, notetypeCommands);
         cleanups.push(() => setSearchInBrowserHandler(null));
         cleanups.push(

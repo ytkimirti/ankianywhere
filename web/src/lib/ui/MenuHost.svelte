@@ -36,19 +36,48 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         // the sheet's natural height: its body scrolls once the sheet is capped
         const body = rootEl.querySelector<HTMLElement>(".sheet-body");
         const height = rootEl.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
-        const anchorTop = menu.anchorTop ?? menu.y;
-        const below = bottom - menu.y - 8;
+        // where the element that opened it is now, as the screen may have turned since
+        const anchor = menu.anchor?.isConnected ? menu.anchor.getBoundingClientRect() : null;
+        const left = anchor?.left ?? menu.x;
+        // a point from before a resize may be past the screen's new edge
+        const anchorBottom = Math.min(anchor?.bottom ?? menu.y, bottom - 4);
+        const anchorTop = Math.min(anchor?.top ?? menu.anchorTop ?? menu.y, anchorBottom);
+        const below = bottom - anchorBottom - 8;
         const above = anchorTop - top - 8;
         const rect = rootEl.getBoundingClientRect();
-        const x = Math.max(4, Math.min(menu.x, innerWidth - rect.width - 4));
+        const x = Math.max(4, Math.min(left, innerWidth - rect.width - 4));
         if (height <= below || below >= above) {
-            maxHeight = below;
-            pos = { x, y: menu.y + 4 };
+            maxHeight = Math.max(below, 120);
+            pos = { x, y: Math.min(anchorBottom + 4, bottom - maxHeight - 4) };
         } else {
             maxHeight = above;
-            pos = { x, y: anchorTop - Math.min(height, above) - 4 };
+            pos = { x, y: Math.max(top + 4, anchorTop - Math.min(height, above) - 4) };
         }
     }
+
+    // a turned screen, a resized split view, or a move between phone and
+    // tablet sizes: the sheet or popover is placed again, so it stays on screen
+    $effect(() => {
+        if (!menu || !touch) {
+            return;
+        }
+        if ($layout === "tablet") {
+            void tick().then(placeTablet);
+        }
+        const replace = () => {
+            void tick().then(() => {
+                if ($layout === "tablet") {
+                    placeTablet();
+                }
+            });
+        };
+        addEventListener("resize", replace);
+        visualViewport?.addEventListener("resize", replace);
+        return () => {
+            removeEventListener("resize", replace);
+            visualViewport?.removeEventListener("resize", replace);
+        };
+    });
 
     /** Touch screens: the first item takes focus, so Enter runs it rather than closing the sheet. */
     function focusFirstItem(): void {

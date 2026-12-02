@@ -295,8 +295,29 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             order: -1;
             flex: 1 1 auto;
         }
+        .side.end {
+            display: contents;
+        }
+        .side.end > :global(:not(:last-child)) {
+            order: -1;
+            flex: 1 1 auto;
+        }
+        // More, after the answer buttons
+        .side.end > button:last-child {
+            order: 2;
+            flex: none;
+            min-width: 0;
+            padding-inline: 12px;
+        }
+        .side.end .stattxt {
+            display: none;
+        }
         // a break between the row of other buttons and the answer buttons
-        .reviewer-bar:has(.side.start > :global(:nth-child(2)), .middle > :global(:not(.ease, .show-answer))),
+        .reviewer-bar:has(
+                .side.start > :global(:nth-child(2)),
+                .middle > :global(:not(.ease, .show-answer)),
+                .side.end > :global(:not(:last-child))
+            ),
         .reviewer-bar.no-header {
             &::before {
                 content: "";
@@ -309,20 +330,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         .show-answer,
         .ease {
             order: 1;
-        }
-        .side.end {
-            order: 2;
-            flex: none;
-            display: flex;
-            align-items: stretch;
-            gap: 6px;
-        }
-        .side.end .stattxt {
-            display: none;
-        }
-        .side.end > button {
-            min-width: 0;
-            padding-inline: 12px;
         }
         .stattxt {
             position: static;
