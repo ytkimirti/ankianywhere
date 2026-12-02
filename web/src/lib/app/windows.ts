@@ -36,7 +36,25 @@ export interface WindowSpec {
 export interface AppWindow extends WindowSpec {
     id: number;
     handle: WindowHandle;
+    /** The window's content draws its own header (the browser does on touch screens). */
+    headerHidden?: boolean;
 }
+
+/**
+ * The windows a phone's tab bar opens: shown above the tab bar, which stays
+ * in view so the user can move between them and back to the decks.
+ */
+export const TAB_WINDOWS: Record<string, "add" | "browse" | "stats"> = {
+    addCards: "add",
+    browser: "browse",
+    stats: "stats",
+};
+
+/** The phone's tab bar height while it is shown, else 0. */
+export const tabBarHeight = writable(0);
+
+/** Set while a window shows a bar of its own at the bottom (the browser's selection actions). */
+export const tabBarHidden = writable(false);
 
 export const windows = writable<AppWindow[]>([]);
 
@@ -68,6 +86,13 @@ export class WindowHandle {
             return;
         }
         windows.update((list) => list.map((w) => (w.id === this.id ? { ...w, title } : w)));
+    }
+
+    setHeaderHidden(hidden: boolean): void {
+        if (!!this.entry?.headerHidden === hidden) {
+            return;
+        }
+        windows.update((list) => list.map((w) => (w.id === this.id ? { ...w, headerHidden: hidden } : w)));
     }
 
     focus(): void {

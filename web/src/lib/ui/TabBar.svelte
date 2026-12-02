@@ -13,6 +13,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { openMenus } from "$web/app/menus";
     import { currentProfile } from "$web/app/profiles";
     import { mediaSyncLog, onSync, syncPanelOpen, syncState } from "$web/app/sync";
+    import { closeAllWindows, TAB_WINDOWS, tabBarHeight, windows } from "$web/app/windows";
 
     import refreshSvg from "./refresh.svg?raw";
 
@@ -24,17 +25,34 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
     };
 
+    /** The tab whose window is in front; the decks when none is. */
+    const current = $derived.by(() => {
+        const key = $windows.at(-1)?.key;
+        if (!$windows.length) {
+            return $mainState === "deckBrowser" || $mainState === "overview" ? "decks" : null;
+        }
+        return key ? TAB_WINDOWS[key] ?? null : null;
+    });
+
+    /** Back to the decks: the tabs' windows close, Add asking first if it has input. */
+    async function decks(): Promise<void> {
+        if (await closeAllWindows()) {
+            moveToState("deckBrowser");
+        }
+    }
+
     const tabs = $derived([
-        {
-            key: "decks",
-            label: tr.actionsDecks(),
-            action: () => moveToState("deckBrowser"),
-            active: $mainState === "deckBrowser" || $mainState === "overview",
-        },
-        { key: "add", label: tr.actionsAdd(), action: actions.onAddCard, active: false },
-        { key: "browse", label: trq.qtMiscBrowse(), action: actions.onBrowse, active: false },
-        { key: "stats", label: trq.qtMiscStats(), action: actions.onStats, active: false },
+        { key: "decks", label: tr.actionsDecks(), action: () => void decks() },
+        { key: "add", label: tr.actionsAdd(), action: actions.onAddCard },
+        { key: "browse", label: trq.qtMiscBrowse(), action: actions.onBrowse },
+        { key: "stats", label: trq.qtMiscStats(), action: actions.onStats },
     ] as const);
+
+    let height = $state(0);
+    $effect(() => {
+        tabBarHeight.set(height);
+    });
+    $effect(() => () => tabBarHeight.set(0));
 
     /** The menu the More tab opened, while it is open. */
     let moreMenu = $state<number | null>(null);
@@ -45,9 +63,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 </script>
 
-<nav class="tab-bar" aria-label="Anki">
+<nav class="tab-bar" aria-label="Anki" bind:offsetHeight={height}>
     {#each tabs as tab (tab.key)}
-        <button type="button" class="tab" aria-current={tab.active ? "page" : undefined} onclick={tab.action}>
+        <button type="button" class="tab" aria-current={current === tab.key ? "page" : undefined} onclick={tab.action}>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{@html ICONS[tab.key]}</svg>
             <span class="label">{tab.label}</span>
         </button>

@@ -4,6 +4,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
     import "$ts/routes/base.scss";
+    import "$web/ui/webview-touch.scss";
 
     import { setContext } from "svelte";
 

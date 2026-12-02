@@ -439,6 +439,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         max-width: 90vw;
         text-align: center;
     }
+    /* phones: notices drop in below the header, clear of the bottom
+       buttons and the tab bar their thumbs are on */
+    :global(:where([data-layout="phone"])) {
+        .notices {
+            bottom: auto;
+            top: calc(var(--app-top, 0px) + env(safe-area-inset-top) + 3.5rem);
+            width: max-content;
+            max-width: calc(100vw - 2rem);
+        }
+        .notice {
+            border-radius: 20px;
+            padding: 0.6rem 1.1rem;
+        }
+    }
+
     /* touch screens: rows and buttons a finger can hit; on phones the buttons
        share the dialog's width */
     :global(:where([data-layout="phone"], [data-layout="tablet"])) {

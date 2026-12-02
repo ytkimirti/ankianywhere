@@ -21,6 +21,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { currentProfile } from "$web/app/profiles";
     import { mainWindowBlocked } from "$web/app/shortcuts";
     import { syncState, userWaitsBehindSync } from "$web/app/sync";
+    import { tabBarHidden } from "$web/app/windows";
 
     import DeckBrowser from "./DeckBrowser.svelte";
     import DialogHost from "./DialogHost.svelte";
@@ -372,7 +373,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             {/if}
         </main>
         <!-- the reviewer has its own bar at the bottom -->
-        {#if $layout === "phone" && $mainState !== "review"}
+        {#if $layout === "phone" && $mainState !== "review" && !$tabBarHidden}
             <TabBar />
         {/if}
     {/if}

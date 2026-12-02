@@ -23,11 +23,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { get } from "svelte/store";
 
     import { openAddCards } from "$web/app/actions";
-    import { addTagsToNotes, removeTagsFromNotes, renameFlag } from "$web/app/cardops";
+    import { addTagsToNotes, allFlags, removeTagsFromNotes, renameFlag } from "$web/app/cardops";
     import { askUser, errorMessage, getText, showInfo, showWarning, tooltip } from "$web/app/dialogs";
     import { setSearchInBrowserHandler, setWindowCommands } from "$web/app/frontend";
     import { attachFrame } from "$web/app/host";
-    import { layout } from "$web/app/layout";
+    import { getLayout, layout } from "$web/app/layout";
     import { popupMenu, type MenuEntry, type MenuItem } from "$web/app/menus";
     import {
         blankNote,
@@ -40,14 +40,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { getProfileConfig, setProfileConfig } from "$web/app/profiles";
     import { runOp } from "$web/app/run";
     import { isEditable } from "$web/app/shortcuts";
-    import { openWindow, windows, type WindowHandle } from "$web/app/windows";
+    import { openWindow, tabBarHeight, tabBarHidden, windows, type WindowHandle } from "$web/app/windows";
     import { hooks } from "$web/plugins/hooks";
 
-    import { browserMenus, browserShortcuts, type BrowserContext } from "./actions";
+    import {
+        addTags,
+        browserMenus,
+        browserShortcuts,
+        changeDeck,
+        deleteNotes,
+        removeTags as removeTagsFromSelection,
+        setFlag,
+        toggleMark,
+        toggleSuspend,
+        type BrowserContext,
+    } from "./actions";
     import { BrowserModel } from "./model.svelte";
     import Sidebar from "./Sidebar.svelte";
     import { buildSidebar, SAVED_SEARCHES_KEY, savedSearches, type SidebarItem } from "./sidebar";
     import Table from "./Table.svelte";
+    import TouchList from "./TouchList.svelte";
 
     interface BrowserApi {
         search?: (node: SearchNode) => void;
@@ -69,7 +81,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let searchInput: HTMLInputElement | undefined = $state();
     let sidebarItems = $state.raw<SidebarItem[]>([]);
     const wide = matchMedia("(min-width: 900px)");
-    let sidebarVisible = $state(wide.matches);
+    // touch screens open the sidebar with their Filter button, leaving the list and editor the room
+    let sidebarVisible = $state(wide.matches && getLayout() === "desktop");
     let wideMatches = $state(wide.matches);
     /** Touch screens narrower than the split view: the list and the editor are separate screens, the sidebar a drawer. */
     const touchNarrow = () => $layout !== "desktop" && !wideMatches;
@@ -84,19 +97,54 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let busy = $state(false);
     const cleanups: (() => void)[] = [];
 
+    /** Touch screens: the browser draws its own header, search and lists for fingers. */
+    const touch = $derived($layout !== "desktop");
+    /** Touch screens below the split view's width: the editor is a screen of its own, the sidebar a drawer. */
+    const narrow = $derived(touch && !wideMatches);
     /**
-     * The row a touch and hold opened the menu for: on touch screens with
-     * separate list and editor screens, the list stays in view until that row
-     * is tapped or the selection changes.
+     * Touch screens pick rows to act on in a selection mode, as a tap cannot
+     * add Ctrl or Shift: a tap adds or removes a row, and a bar of actions
+     * shows. Touch and hold on a row starts it.
      */
-    let menuRow = $state.raw<bigint | null>(null);
-    const editing = $derived(model.singleSelection !== null && model.singleSelection !== menuRow);
+    let selecting = $state(false);
+    const editing = $derived(model.singleSelection !== null && !selecting);
+
     $effect(() => {
-        // the split view (a turned iPad, a wider window) shows the list and the editor together
-        if (menuRow !== null && (model.singleSelection !== menuRow || !touchNarrow())) {
-            menuRow = null;
-        }
+        const hidden = touch;
+        untrack(() => win.setHeaderHidden(hidden));
     });
+
+    // the selection's actions take the tab bar's place
+    $effect(() => {
+        tabBarHidden.set(touch && selecting);
+    });
+    onDestroy(() => tabBarHidden.set(false));
+
+    function startSelecting(id?: bigint): void {
+        if (!selecting) {
+            selecting = true;
+            if (id !== undefined) {
+                model.select(id);
+            } else {
+                model.selected = new Set();
+            }
+        } else if (id !== undefined) {
+            model.select(id, "toggle");
+        }
+    }
+
+    function stopSelecting(): void {
+        selecting = false;
+        model.clearSelection();
+    }
+
+    function onTouchRow(id: bigint): void {
+        if (selecting) {
+            model.select(id, "toggle");
+        } else {
+            model.select(id);
+        }
+    }
 
     // Searching
     ////////////////////////////////////////////////////////////////////////
@@ -567,24 +615,90 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         popupMenu(items, button, { sections: true, title: trq.qtMiscBrowse() });
     }
 
-    async function showRowMenu(event: MouseEvent): Promise<void> {
-        menuRow = touchNarrow() ? model.singleSelection : null;
+    async function showRowMenu(event: MouseEvent, title?: string): Promise<void> {
+        const at = event.type === "click" ? (event.currentTarget as Element) : { x: event.clientX, y: event.clientY };
         const sections = await browserMenus(ctx);
         const byTitle = (i: number) => sections[i].items;
         // desktop's row context menu: the Cards and Notes menus
         const items: MenuEntry[] = [...byTitle(2), null, ...byTitle(1)];
-        popupMenu(items, { x: event.clientX, y: event.clientY });
+        popupMenu(items, at, { title });
     }
 
-    async function showHeaderMenu(event: MouseEvent): Promise<void> {
-        const items: MenuEntry[] = model.allColumns
+    /** Touch screens: the menu bar, with a View section for what the table's header does with a mouse. */
+    async function showTouchMenus(event: MouseEvent): Promise<void> {
+        const button = event.currentTarget as Element;
+        const sections = await browserMenus(ctx);
+        const sortable = model.allColumns
+            .filter((column) => model.sortable(column))
+            .map((column) => ({
+                label: model.label(column),
+                checked: model.sortColumn === column.key,
+                action: () => void model.setSort(column.key),
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label));
+        const view: MenuEntry[] = [
+            {
+                label: tr.browsingToggleShowingCardsNotes(),
+                action: () => void ctx.toggleMode(),
+            },
+            { label: "Sort By", submenu: sortable },
+            { label: "Reverse Sort Order", action: () => void model.setSort(model.sortColumn) },
+            { label: "Columns", submenu: columnItems() },
+            { label: trq.qtAccelToggleSidebar().replace(/&/g, ""), action: ctx.toggleSidebar },
+        ];
+        if (!selecting) {
+            view.unshift({ label: tr.actionsSelect(), action: () => startSelecting() });
+        }
+        const items: MenuItem[] = [
+            { label: "View", submenu: view },
+            ...sections.map((section) => ({ label: section.title, submenu: section.items })),
+        ];
+        popupMenu(items, button, { sections: true, title: trq.qtMiscBrowse() });
+    }
+
+    function columnItems(): MenuEntry[] {
+        return model.allColumns
             .map((column) => ({
                 label: model.label(column),
                 checked: model.activeColumns.includes(column.key),
                 action: () => void model.toggleColumn(column.key),
             }))
             .sort((a, b) => a.label.localeCompare(b.label));
-        popupMenu(items, { x: event.clientX, y: event.clientY });
+    }
+
+    async function showFlagMenu(event: MouseEvent): Promise<void> {
+        const button = event.currentTarget as Element;
+        const flags = await allFlags();
+        popupMenu(
+            [
+                ...flags.map((flag) => ({ label: flag.label, action: () => void setFlag(ctx, flag.index) })),
+                null,
+                { label: tr.browsingNoFlag(), action: () => void setFlag(ctx, 0) },
+            ],
+            button,
+            { title: tr.studyingFlagCard() },
+        );
+    }
+
+    function showTagsMenu(event: MouseEvent): void {
+        popupMenu(
+            [
+                { label: tr.browsingAddTags2(), action: () => void addTags(ctx) },
+                { label: tr.browsingRemoveTags(), action: () => void removeTagsFromSelection(ctx) },
+                { label: tr.browsingToggleMark(), action: () => void toggleMark(ctx) },
+            ],
+            event.currentTarget as Element,
+            { title: tr.editingTags() },
+        );
+    }
+
+    const sortLabel = $derived.by(() => {
+        const column = model.column(model.sortColumn);
+        return column ? model.label(column) : "";
+    });
+
+    async function showHeaderMenu(event: MouseEvent): Promise<void> {
+        popupMenu(columnItems(), { x: event.clientX, y: event.clientY });
     }
 
     function matches(spec: string, event: KeyboardEvent): boolean {
@@ -723,45 +837,164 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <svelte:window onkeydown={onWindowKey} />
 
-<div class="browser {$layout}" class:editing class:with-sidebar={sidebarVisible}>
-    <header class="toolbar">
-        <button type="button" class="icon-button" aria-label="Menu" onclick={(e) => void showMenus(e)}>☰</button>
-        <button
-            type="button"
-            class="icon-button"
-            aria-label={trq.qtAccelToggleSidebar().replace(/&/g, "")}
-            aria-pressed={sidebarVisible}
-            onclick={() => (sidebarVisible = !sidebarVisible)}
-        >
-            ◧
-        </button>
-        <input
-            class="search"
-            type="search"
-            list="browser-search-history"
-            placeholder={tr.browsingSearchBarHint()}
-            bind:value={searchText}
-            bind:this={searchInput}
-            onkeydown={onSearchKey}
-            onfocus={() => searchInput?.select()}
-        />
+<div
+    class="browser {$layout}"
+    class:editing
+    class:with-sidebar={sidebarVisible}
+    class:touch
+    class:narrow
+    class:selecting
+>
+    {#if touch}
+        <header class="touch-header">
+            {#if selecting}
+                <button type="button" class="text-button" onclick={stopSelecting}>Done</button>
+                <div class="heading center">
+                    <h2 class="title">{model.selected.size} selected</h2>
+                </div>
+                <button
+                    type="button"
+                    class="text-button"
+                    onclick={() =>
+                        model.selected.size === model.ids.length && model.ids.length
+                            ? (model.selected = new Set())
+                            : model.selectAll()}
+                >
+                    {model.selected.size === model.ids.length && model.ids.length ? "Deselect All" : trq.qtAccelSelectAll().replace(/&/g, "")}
+                </button>
+            {:else}
+                <div class="heading">
+                    <h2 class="title">{trq.qtMiscBrowse()}</h2>
+                    <p class="subtitle">
+                        {(model.notesMode ? tr.browsingNoteCount({ count: model.ids.length }) : tr.statisticsCards({ cards: model.ids.length }))}
+                    </p>
+                </div>
+                <button type="button" class="text-button" disabled={!model.ids.length} onclick={() => startSelecting()}>
+                    {tr.actionsSelect()}
+                </button>
+                <button type="button" class="round-button" aria-label="Menu" onclick={(e) => void showTouchMenus(e)}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" />
+                    </svg>
+                </button>
+                {#if !$tabBarHeight}
+                    <button
+                        type="button"
+                        class="round-button"
+                        aria-label={tr.actionsClose()}
+                        title={tr.actionsClose()}
+                        onclick={() => void win.requestClose()}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button>
+                {/if}
+            {/if}
+        </header>
+        <div class="touch-search">
+            <button
+                type="button"
+                class="round-button filter"
+                aria-label={tr.browsingSidebar()}
+                title={tr.browsingSidebar()}
+                aria-pressed={sidebarVisible}
+                onclick={() => (sidebarVisible = !sidebarVisible)}
+            >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+            </button>
+            <label class="search-field">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /></svg>
+                <input
+                    class="search"
+                    type="search"
+                    enterkeyhint="search"
+                    autocapitalize="off"
+                    autocomplete="off"
+                    spellcheck="false"
+                    list="browser-search-history"
+                    aria-label={tr.actionsSearch()}
+                    placeholder={tr.actionsSearch()}
+                    bind:value={searchText}
+                    bind:this={searchInput}
+                    onkeydown={onSearchKey}
+                />
+            </label>
+        </div>
+        <div class="touch-view">
+            <div class="segmented" role="group" aria-label={tr.browsingToggleShowingCardsNotes()}>
+                <button
+                    type="button"
+                    aria-pressed={!model.notesMode}
+                    onclick={() => model.notesMode && void ctx.toggleMode()}
+                >
+                    {tr.browsingCards()}
+                </button>
+                <button
+                    type="button"
+                    aria-pressed={model.notesMode}
+                    onclick={() => !model.notesMode && void ctx.toggleMode()}
+                >
+                    {tr.browsingNotes()}
+                </button>
+            </div>
+            {#if sortLabel}
+                <button
+                    type="button"
+                    class="sort-button"
+                    title="Reverse Sort Order"
+                    onclick={() => void model.setSort(model.sortColumn)}
+                >
+                    <span class="sort-label">{sortLabel}</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true" class:down={model.sortBackwards}>
+                        <path d="M12 19V5M6 11l6-6 6 6" />
+                    </svg>
+                </button>
+            {/if}
+        </div>
         <datalist id="browser-search-history">
             {#each history as entry (entry)}
                 <option value={entry}></option>
             {/each}
         </datalist>
-        <button
-            type="button"
-            class="mode"
-            title={tr.browsingToggleShowingCardsNotes()}
-            onclick={() => void ctx.toggleMode()}
-        >
-            {model.notesMode ? tr.browsingNotes() : tr.browsingCards()}
-        </button>
-        <button type="button" class="btn btn-secondary btn-sm" class:active={previewOpen} onclick={() => void preview()}>
-            {tr.actionsPreview()}
-        </button>
-    </header>
+    {:else}
+        <header class="toolbar">
+            <button type="button" class="icon-button" aria-label="Menu" onclick={(e) => void showMenus(e)}>☰</button>
+            <button
+                type="button"
+                class="icon-button"
+                aria-label={trq.qtAccelToggleSidebar().replace(/&/g, "")}
+                aria-pressed={sidebarVisible}
+                onclick={() => (sidebarVisible = !sidebarVisible)}
+            >
+                ◧
+            </button>
+            <input
+                class="search"
+                type="search"
+                list="browser-search-history"
+                placeholder={tr.browsingSearchBarHint()}
+                bind:value={searchText}
+                bind:this={searchInput}
+                onkeydown={onSearchKey}
+                onfocus={() => searchInput?.select()}
+            />
+            <datalist id="browser-search-history">
+                {#each history as entry (entry)}
+                    <option value={entry}></option>
+                {/each}
+            </datalist>
+            <button
+                type="button"
+                class="mode"
+                title={tr.browsingToggleShowingCardsNotes()}
+                onclick={() => void ctx.toggleMode()}
+            >
+                {model.notesMode ? tr.browsingNotes() : tr.browsingCards()}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" class:active={previewOpen} onclick={() => void preview()}>
+                {tr.actionsPreview()}
+            </button>
+        </header>
+    {/if}
 
     <div class="body">
         {#if sidebarVisible && $layout !== "desktop"}
@@ -775,6 +1008,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         {/if}
         {#if sidebarVisible}
             <aside class="side">
+                {#if narrow}
+                    <header class="drawer-header">
+                        <h3>{tr.browsingSidebar()}</h3>
+                        <button
+                            type="button"
+                            class="round-button"
+                            aria-label={tr.actionsClose()}
+                            onclick={() => (sidebarVisible = false)}
+                        >
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                        </button>
+                    </header>
+                {/if}
                 <Sidebar
                     bind:this={sidebar}
                     items={sidebarItems}
@@ -789,30 +1035,81 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 />
             </aside>
         {/if}
-        <section
-            class="list"
-            aria-busy={busy}
-            onclickcapture={(e) => {
-                if ((e.target as Element).closest("[role=row]")) {
-                    menuRow = null;
-                }
-            }}
-        >
-            <Table
-                {model}
-                onActivate={() => {
-                    menuRow = null;
-                    editorFrame?.focus();
-                }}
-                onContextMenu={(e) => void showRowMenu(e)}
-                onHeaderMenu={(e) => void showHeaderMenu(e)}
-            />
-            <footer class="status">
-                {title}
-            </footer>
+        <section class="list" aria-busy={busy}>
+            {#if touch}
+                <TouchList
+                    {model}
+                    {selecting}
+                    onTap={onTouchRow}
+                    onHold={(id) => startSelecting(id)}
+                />
+            {:else}
+                <Table
+                    {model}
+                    onActivate={() => editorFrame?.focus()}
+                    onContextMenu={(e) => void showRowMenu(e)}
+                    onHeaderMenu={(e) => void showHeaderMenu(e)}
+                />
+            {/if}
+            {#if !touch}
+                <footer class="status">
+                    {title}
+                </footer>
+            {/if}
         </section>
         <section class="editor" class:hidden={!editing}>
-            <button type="button" class="back" onclick={() => model.clearSelection()}>‹ {trq.qtMiscBrowse()}</button>
+            {#if narrow}
+                <header class="editor-header">
+                    <button type="button" class="back-button" onclick={() => model.clearSelection()}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+                        {trq.qtMiscBrowse()}
+                    </button>
+                    <span class="position">
+                        {model.indexOf(model.current) + 1} / {model.ids.length}
+                    </span>
+                    <button
+                        type="button"
+                        class="round-button"
+                        aria-label={trq.qtAccelPreviousCard().replace(/&/g, "")}
+                        disabled={model.indexOf(model.current) <= 0}
+                        onclick={() => model.move(-1)}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="round-button"
+                        aria-label={trq.qtAccelNextCard().replace(/&/g, "")}
+                        disabled={model.indexOf(model.current) >= model.ids.length - 1}
+                        onclick={() => model.move(1)}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="round-button"
+                        aria-label={tr.actionsPreview()}
+                        title={tr.actionsPreview()}
+                        onclick={() => void preview()}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="round-button"
+                        aria-label={tr.actionsOptions()}
+                        onclick={(e) => void showRowMenu(e)}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" />
+                        </svg>
+                    </button>
+                </header>
+            {:else if !touch}
+                <button type="button" class="back" onclick={() => model.clearSelection()}>‹ {trq.qtMiscBrowse()}</button>
+            {/if}
             <iframe
                 bind:this={editorFrame}
                 title={tr.editingEditCurrent()}
@@ -821,6 +1118,44 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             ></iframe>
         </section>
     </div>
+
+    {#if touch && selecting}
+        <nav class="action-bar" aria-label={tr.actionsOptions()}>
+            {#snippet action(label: string, icon: string, onclick: (e: MouseEvent) => void, danger = false)}
+                <button type="button" class="action" class:danger disabled={!model.selected.size} {onclick}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">{@html icon}</svg>
+                    <span>{label}</span>
+                </button>
+            {/snippet}
+            {@render action("Flag", '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>', (e) => void showFlagMenu(e))}
+            {@render action(
+                "Suspend",
+                '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
+                () => void toggleSuspend(ctx),
+            )}
+            {@render action(
+                "Deck",
+                '<rect x="3.5" y="8" width="17" height="12" rx="2.5"/><path d="M6 5h12M8.5 2.5h7"/>',
+                () => void changeDeck(ctx),
+            )}
+            {@render action(
+                tr.editingTags(),
+                '<path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z"/><circle cx="8" cy="8" r="1.3"/>',
+                (e) => showTagsMenu(e),
+            )}
+            {@render action(
+                tr.actionsDelete(),
+                '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
+                () => void deleteNotes(ctx),
+                true,
+            )}
+            {@render action(
+                "More",
+                '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+                (e) => void showRowMenu(e, `${model.selected.size} selected`),
+            )}
+        </nav>
+    {/if}
 </div>
 
 <style lang="scss">
@@ -969,63 +1304,333 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: none;
     }
 
-    /* touch screens: controls a finger can hit; below the split view's width,
-       the sidebar is a drawer over the list that a tap beside it closes */
-    .browser:not(.desktop) {
-        .toolbar {
-            gap: 0.35rem;
-            padding: 0.35rem max(0.5rem, env(safe-area-inset-right)) 0.35rem max(0.35rem, env(safe-area-inset-left));
+    /* touch screens: the browser's own header, a search and a view row for
+       fingers; below the split view's width, the sidebar is a drawer over the
+       list that a tap beside it closes, and the editor a screen of its own */
+    .touch {
+        svg {
+            width: 22px;
+            height: 22px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
         }
-        .icon-button {
+        // unset in every state: the global button:hover and :active add a border and shadow
+        .round-button,
+        .round-button:hover,
+        .round-button:active,
+        .text-button,
+        .text-button:hover,
+        .text-button:active,
+        .back-button,
+        .back-button:hover,
+        .back-button:active {
+            all: unset;
             flex: none;
-            width: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 44px;
             height: 44px;
-            font-size: 1.2rem;
-            &:hover {
-                background: transparent;
-            }
-            &:active,
-            &[aria-pressed="true"] {
-                background: var(--canvas-inset);
-            }
+            box-sizing: border-box;
+            border-radius: 22px;
+            color: var(--fg-link);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
         }
-        .search,
-        .mode,
-        .toolbar :global(.btn) {
-            min-height: 40px;
+        .round-button:active,
+        .text-button:active,
+        .back-button:active,
+        .round-button[aria-pressed="true"] {
+            background: var(--canvas-inset);
+        }
+        .round-button:disabled,
+        .text-button:disabled {
+            color: var(--fg-subtle);
+            opacity: 0.45;
+            cursor: default;
+        }
+        .text-button {
+            padding: 0 0.75rem;
             font-size: 16px;
-        }
-        .mode,
-        .toolbar :global(.btn) {
-            flex: none;
-        }
-        .back {
-            min-height: 44px;
-            margin: 0;
-            padding: 0 0.75rem 0 0.4rem;
-            font-size: 1.05rem;
-        }
-        .status {
-            padding: 0.4rem 0.75rem;
+            font-weight: 500;
         }
     }
-    @media (max-width: 374px) {
-        // the smallest phones: the search gets a row of its own
-        .browser:not(.desktop) {
-            .toolbar {
-                flex-wrap: wrap;
+
+    .touch-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        min-height: 52px;
+        padding: max(0.25rem, env(safe-area-inset-top)) max(0.4rem, env(safe-area-inset-right)) 0.15rem
+            max(1rem, env(safe-area-inset-left));
+        background: var(--canvas-elevated);
+        .selecting & {
+            padding-inline-start: max(0.4rem, env(safe-area-inset-left));
+        }
+    }
+
+    .heading {
+        flex: 1;
+        min-width: 0;
+        &.center {
+            text-align: center;
+        }
+    }
+
+    .title {
+        margin: 0;
+        font-size: 1.25rem;
+        font-weight: 700;
+        line-height: 1.2;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        .center & {
+            font-size: 1.05rem;
+            font-weight: 600;
+        }
+    }
+
+    .subtitle {
+        margin: 0;
+        font-size: 0.8rem;
+        color: var(--fg-subtle);
+    }
+
+    .touch-search {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.25rem max(0.75rem, env(safe-area-inset-right)) 0.35rem max(0.35rem, env(safe-area-inset-left));
+        background: var(--canvas-elevated);
+    }
+
+    .search-field {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        height: 40px;
+        padding: 0 0.6rem;
+        box-sizing: border-box;
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        color: var(--fg-subtle);
+        svg {
+            flex: none;
+            width: 18px;
+            height: 18px;
+        }
+        .search {
+            flex: 1;
+            min-width: 0;
+            height: 100%;
+            padding: 0;
+            border: 0;
+            outline: none;
+            background: transparent;
+            color: var(--fg);
+            // 16px keeps iOS from zooming in on focus
+            font-size: 16px;
+        }
+        &:focus-within {
+            box-shadow: 0 0 0 2px var(--border-focus);
+        }
+    }
+
+    .touch-view {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0 max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--canvas-elevated);
+    }
+
+    .segmented {
+        display: inline-flex;
+        padding: 2px;
+        border-radius: 9px;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        button,
+        button:hover,
+        button:active {
+            all: unset;
+            min-width: 4.5rem;
+            height: 30px;
+            padding: 0 0.75rem;
+            box-sizing: border-box;
+            border-radius: 7px;
+            text-align: center;
+            font-size: 14px;
+            font-weight: 500;
+            color: var(--fg);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+        button[aria-pressed="true"] {
+            background: var(--canvas-elevated);
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+            font-weight: 600;
+        }
+    }
+
+    .sort-button,
+    .sort-button:hover,
+    .sort-button:active {
+        all: unset;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        min-width: 0;
+        height: 34px;
+        padding: 0 0.5rem;
+        border-radius: 8px;
+        font-size: 14px;
+        color: var(--fg-link);
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        svg {
+            flex: none;
+            width: 16px;
+            height: 16px;
+            transition: transform 0.15s;
+            &.down {
+                transform: rotate(180deg);
             }
-            .search {
-                order: 1;
-                flex-basis: 100%;
+        }
+    }
+    .sort-button:active {
+        background: var(--canvas-inset);
+    }
+
+    .sort-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .drawer-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: max(0.25rem, env(safe-area-inset-top)) 0.25rem 0 max(1rem, env(safe-area-inset-left));
+        background: var(--canvas-elevated);
+        h3 {
+            margin: 0;
+            font-size: 1.1rem;
+            font-weight: 700;
+        }
+    }
+
+    .touch .side {
+        display: flex;
+        flex-direction: column;
+        > :global(.sidebar) {
+            flex: 1;
+            min-height: 0;
+        }
+    }
+
+    .editor-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 0.1rem;
+        min-height: 52px;
+        padding: max(0.25rem, env(safe-area-inset-top)) max(0.25rem, env(safe-area-inset-right)) 0.15rem
+            max(0.25rem, env(safe-area-inset-left));
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--canvas-elevated);
+        .back-button {
+            padding: 0 0.6rem 0 0.15rem;
+            font-size: 17px;
+            gap: 0.1rem;
+            svg {
+                width: 24px;
+                height: 24px;
             }
-            .mode {
-                margin-inline-start: auto;
+        }
+        .position {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
+            font-size: 0.8rem;
+            color: var(--fg-subtle);
+            white-space: nowrap;
+            overflow: hidden;
+        }
+    }
+
+    .action-bar {
+        flex: none;
+        display: flex;
+        padding: 0 max(0.25rem, env(safe-area-inset-right)) 0 max(0.25rem, env(safe-area-inset-left));
+        padding-bottom: env(safe-area-inset-bottom);
+        border-top: 1px solid var(--border-subtle);
+        background: var(--canvas-elevated);
+        .action,
+        .action:hover,
+        .action:active {
+            all: unset;
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 54px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            color: var(--fg-link);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            span {
+                max-width: 100%;
+                font-size: 0.7rem;
+                font-weight: 500;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
             }
+        }
+        .action:active {
+            opacity: 0.6;
+        }
+        .action.danger {
+            color: var(--accent-danger);
+        }
+        .action:disabled {
+            color: var(--fg-subtle);
+            opacity: 0.45;
+            cursor: default;
+        }
+    }
+
+    // the split view on a touch screen (a turned iPad): the table and the
+    // sidebar sized for fingers, under the same header
+    .touch:not(.narrow) {
+        .touch-view {
+            padding-top: 0.15rem;
         }
     }
 
     @media (max-width: 899px) {
+        // the editor's screen covers the browser's header too
+        .narrow.editing {
+            .touch-header,
+            .touch-search,
+            .touch-view {
+                display: none;
+            }
+        }
         .browser:not(.desktop) .drawer-backdrop {
             display: block;
             position: absolute;
@@ -1044,10 +1649,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    @media (max-width: 899px) and (max-height: 499px) {
-        // a landscape phone keeps the editor's toolbar and field in view
-        .browser:not(.desktop).editing .toolbar {
-            display: none;
+    @media (prefers-reduced-motion: reduce) {
+        .sort-button svg {
+            transition: none;
         }
     }
 </style>

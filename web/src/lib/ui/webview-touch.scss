@@ -1,0 +1,115 @@
+/* Copyright: Ankitects Pty Ltd and contributors
+ * License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html */
+
+/* Touch screens (data-layout, set on each page by host.ts): desktop's pages
+   (the editor, statistics, deck options...) with controls a finger can hit.
+   The pages themselves stay as desktop ships them. */
+
+@mixin touch {
+    :is([data-layout="phone"], [data-layout="tablet"]) {
+        @content;
+    }
+}
+
+@include touch {
+    // toolbars size their buttons by --buttons-size, which they set inline
+    .button-toolbar {
+        --buttons-size: 2.25rem !important;
+        row-gap: 4px;
+    }
+
+    // the editor: its toolbar, the note type and deck choosers, fields and badges
+    .editor-toolbar {
+        padding-bottom: 6px;
+        .button-group {
+            margin-bottom: 4px;
+        }
+    }
+
+    .chooser-button {
+        min-height: 36px;
+        font-size: 15px;
+    }
+
+    .field-container .label-container {
+        min-height: 32px;
+    }
+
+    .field-container .editing-area {
+        min-height: 44px;
+    }
+
+    .field-container .badge {
+        min-width: 28px;
+        min-height: 28px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .collapse-label {
+        min-height: 32px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .tag-editor {
+        min-height: 44px;
+    }
+
+    // statistics: the range choices as pills, rather than small radio buttons
+    .range-box {
+        padding-block: 6px !important;
+        label {
+            position: relative;
+            min-height: 34px;
+            padding: 0 14px;
+            margin: 3px;
+            border-radius: 17px;
+            background: color-mix(in srgb, var(--fg) 8%, transparent);
+            font-size: 15px;
+            cursor: pointer;
+            &:has(input:checked) {
+                background: var(--button-primary-bg);
+                color: #fff;
+            }
+        }
+        input[type="radio"] {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        input[type="text"] {
+            min-height: 34px;
+            margin: 3px;
+            padding: 0 10px;
+            border-radius: 8px;
+            // 16px keeps iOS from zooming in on focus
+            font-size: 16px;
+        }
+    }
+
+    // a graph's own range choices
+    .graph label:has(> input[type="radio"]),
+    .graph label:has(> input[type="checkbox"]) {
+        display: inline-flex;
+        align-items: center;
+        min-height: 32px;
+        padding-inline: 4px;
+        input {
+            width: 18px;
+            height: 18px;
+        }
+    }
+}
+
+[data-layout="phone"] {
+    // phones: text fields at 16px or more, which iOS does not zoom into
+    input[type="text"],
+    input[type="search"],
+    input[type="number"],
+    select,
+    textarea {
+        font-size: max(16px, 1em);
+    }
+}

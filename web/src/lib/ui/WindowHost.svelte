@@ -7,9 +7,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import { engineCrash } from "$web/app/backend";
     import { progressState } from "$web/app/progress";
-    import { windows, type AppWindow } from "$web/app/windows";
+    import { TAB_WINDOWS, tabBarHeight, windows, type AppWindow } from "$web/app/windows";
 
     const top = $derived($windows[$windows.length - 1] as AppWindow | undefined);
+
+    /** A phone's tab bar window, shown above the tab bar while it is in view. */
+    function tabbed(win: AppWindow): boolean {
+        return $tabBarHeight > 0 && !!win.key && win.key in TAB_WINDOWS;
+    }
 
     function frame(node: HTMLIFrameElement, win: AppWindow): void {
         win.handle.setFrame(node.contentWindow!);
@@ -34,25 +39,35 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <svelte:window onkeydown={onKeydown} />
 
 {#each $windows as win (win.id)}
-    <div class="window-backdrop" class:inactive={win !== top}>
+    <div
+        class="window-backdrop"
+        class:inactive={win !== top}
+        class:tabbed={tabbed(win)}
+        style:--tab-bar-height={tabbed(win) ? `${$tabBarHeight}px` : undefined}
+    >
         <section
             class="app-window size-{win.size}"
             role="dialog"
             aria-modal="true"
             aria-label={win.title}
         >
-            <header class="window-header">
-                <h2 class="window-title">{win.title}</h2>
-                <button
-                    type="button"
-                    class="window-close"
-                    title={tr.actionsClose()}
-                    aria-label={tr.actionsClose()}
-                    onclick={() => win.handle.requestClose()}
-                >
-                    ✕
-                </button>
-            </header>
+            {#if !win.headerHidden}
+                <header class="window-header">
+                    <h2 class="window-title">{win.title}</h2>
+                    <!-- the tab bar leads away from a tab's window -->
+                    {#if !tabbed(win)}
+                        <button
+                            type="button"
+                            class="window-close"
+                            title={tr.actionsClose()}
+                            aria-label={tr.actionsClose()}
+                            onclick={() => win.handle.requestClose()}
+                        >
+                            ✕
+                        </button>
+                    {/if}
+                </header>
+            {/if}
             <div class="window-body">
                 {#if win.url}
                     <iframe title={win.title} src={win.url} use:frame={win}></iframe>
@@ -237,6 +252,23 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .app-window:not(.size-sm) .window-body {
             padding-bottom: env(safe-area-inset-bottom);
+        }
+    }
+
+    /* a phone's tab windows end at the tab bar, which stays in view below them */
+    .window-backdrop.tabbed {
+        height: calc(var(--app-height, 100dvh) - var(--tab-bar-height));
+        > .app-window {
+            height: 100%;
+            max-height: 100%;
+            padding-bottom: 0;
+            .window-body {
+                padding-bottom: 0;
+            }
+        }
+        .window-title {
+            font-size: 1.25rem;
+            font-weight: 700;
         }
     }
 
