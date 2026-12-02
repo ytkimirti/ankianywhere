@@ -89,7 +89,8 @@
         }
     }
 
-    // a graph's own range choices, as pills like the page's range
+    // a graph's own choices as pills: its range filled like the page's range,
+    // its on/off toggles (Backlog...) outlined with a tick
     .graph label:has(> input[type="radio"]),
     .graph label:has(> input[type="checkbox"]) {
         position: relative;
@@ -114,6 +115,22 @@
         }
     }
 
+    .graph label:has(> input[type="checkbox"]) {
+        border: 1.5px solid color-mix(in srgb, var(--fg) 25%, transparent);
+        background: transparent;
+        &:has(input:checked) {
+            border-color: var(--button-primary-bg);
+            background: transparent;
+            color: var(--fg);
+            &::before {
+                content: "✓";
+                margin-inline-end: 4px;
+                color: var(--button-primary-bg);
+                font-weight: 700;
+            }
+        }
+    }
+
     // deck options and other pages: dropdowns, their menus and buttons
     .select-container {
         min-height: 40px;
@@ -133,8 +150,8 @@
         align-items: center;
     }
 
-    .label-button,
-    .icon-button {
+    // deck options' Save button and its menu
+    .button-bar :is(.label-button, .icon-button) {
         min-height: 40px;
     }
 
@@ -144,7 +161,7 @@
         padding-inline: 10px;
     }
 
-    // the editor's footer: Add takes the free width, the others stay compact
+    // the editor's footer buttons
     .action-buttons {
         flex-wrap: wrap;
         row-gap: 6px;
@@ -154,10 +171,13 @@
     }
 }
 
+// phones, Add's footer (Help, Close, History, Add): Add on the right taking
+// the free width, or a row of its own on a narrow screen. Edit Current's
+// lone Close keeps its place.
 [data-layout="phone"] {
-    .action-buttons {
+    .action-buttons:has(> .action-button + .action-button) {
         flex-direction: row !important;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         align-items: stretch;
         gap: 6px;
         .action-button {
@@ -166,11 +186,9 @@
         .action-text {
             margin: 0 0.25rem;
         }
-        // Help, Close, History, Add in the markup: Add goes last and takes
-        // the free width, the others look secondary
-        .action-button:last-child:not(:first-child) {
+        .action-button:last-child {
             order: 9;
-            flex: 1;
+            flex: 1 1 6rem;
             .label-button {
                 width: 100%;
                 font-weight: 600;

@@ -164,7 +164,6 @@ button {
 
     :where(.btn) {
         min-height: 44px;
-        padding-inline: 1rem;
     }
 
     :where(.btn-sm) {
@@ -177,12 +176,5 @@ button {
 
     :where(select[size] option) {
         padding: 0.6rem 0.5rem;
-    }
-}
-
-:where([data-layout="phone"]) :where(.app-window, .dialog) {
-    // 16px keeps iOS from zooming in on a focused field
-    :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
-        font-size: max(16px, 1em);
     }
 }

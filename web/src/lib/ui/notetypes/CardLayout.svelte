@@ -959,7 +959,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .editor-footer input {
             max-width: none;
-            flex: 1;
+            flex: 1 1 12rem;
         }
         .preview-bar label {
             min-height: 40px;
