@@ -11,13 +11,54 @@
 const HOLD_MS = 500;
 /** A finger moving further than this is scrolling, not holding. */
 const SLOP_PX = 10;
+/** How long after the finger lifts its click may still arrive. */
+const RELEASE_CLICK_MS = 400;
+
+const capture = { capture: true };
+
+/**
+ * Keeps the finger that opened a menu from also picking something in it: the
+ * click its release sends would otherwise land on the menu's backdrop or an
+ * item under the finger. Clicks are swallowed for as long as the finger stays
+ * down, then the one its release sends, and only briefly after that so a hold
+ * that ends without a click cannot eat the next real tap.
+ */
+function guardRelease(pointerId: number): void {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const done = () => {
+        if (timer !== null) {
+            clearTimeout(timer);
+        }
+        removeEventListener("click", onClick, capture);
+        removeEventListener("pointerup", onRelease, capture);
+        removeEventListener("pointercancel", onRelease, capture);
+        removeEventListener("contextmenu", onContextMenu, capture);
+    };
+    const onClick = (event: Event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        done();
+    };
+    const onRelease = (event: PointerEvent) => {
+        if (event.pointerId === pointerId && timer === null) {
+            timer = setTimeout(done, RELEASE_CLICK_MS);
+        }
+    };
+    // the same hold also fires `contextmenu` on Android, which must not reopen the menu
+    const onContextMenu = (event: Event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    };
+    addEventListener("click", onClick, capture);
+    addEventListener("pointerup", onRelease, capture);
+    addEventListener("pointercancel", onRelease, capture);
+    addEventListener("contextmenu", onContextMenu, capture);
+}
 
 export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => void) {
     let handler = onPress;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let start: PointerEvent | null = null;
-    // the contextmenu event the same hold fires on Android, which already opened the menu
-    let pressedAt = 0;
 
     const cancel = () => {
         if (timer !== null) {
@@ -25,17 +66,6 @@ export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => v
             timer = null;
         }
         start = null;
-    };
-
-    /** Swallows the click the lifted finger sends, which would otherwise pick a menu item. */
-    const swallowClick = () => {
-        const stop = (event: Event) => {
-            event.preventDefault();
-            event.stopPropagation();
-        };
-        addEventListener("click", stop, { capture: true, once: true });
-        // a hold that ends without a click must not eat the next real tap
-        setTimeout(() => removeEventListener("click", stop, { capture: true }), 800);
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -48,8 +78,7 @@ export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => v
             const at = start;
             cancel();
             if (at) {
-                pressedAt = Date.now();
-                swallowClick();
+                guardRelease(at.pointerId);
                 handler(at);
             }
         }, HOLD_MS);
@@ -61,13 +90,12 @@ export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => v
         }
     };
 
-    const onContextMenu = (event: Event) => {
-        if (timer !== null) {
-            // the browser opens it itself (Android): let it
+    const onContextMenu = () => {
+        if (start) {
+            // the browser opens the menu itself (Android): let it, but still
+            // keep the release from picking an item
+            guardRelease(start.pointerId);
             cancel();
-        } else if (Date.now() - pressedAt < 1500) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
         }
     };
 
@@ -75,7 +103,7 @@ export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => v
     node.addEventListener("pointermove", onPointerMove);
     node.addEventListener("pointerup", cancel);
     node.addEventListener("pointercancel", cancel);
-    node.addEventListener("contextmenu", onContextMenu, { capture: true });
+    node.addEventListener("contextmenu", onContextMenu);
     return {
         update(next: (event: PointerEvent) => void) {
             handler = next;
@@ -86,7 +114,7 @@ export function longPress(node: HTMLElement, onPress: (event: PointerEvent) => v
             node.removeEventListener("pointermove", onPointerMove);
             node.removeEventListener("pointerup", cancel);
             node.removeEventListener("pointercancel", cancel);
-            node.removeEventListener("contextmenu", onContextMenu, { capture: true });
+            node.removeEventListener("contextmenu", onContextMenu);
         },
     };
 }
