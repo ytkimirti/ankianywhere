@@ -218,7 +218,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             <button type="button" role="tab" aria-selected={tab === id} class:active={tab === id} onclick={(e) => {
                 tab = id;
                 // touch screens scroll the tabs sideways: bring the chosen one fully into view
-                (e.currentTarget as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+                (e.currentTarget as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest", behavior:
+                    $reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
             }}>
                 {label}
             </button>

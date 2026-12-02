@@ -132,6 +132,13 @@
         }
     }
 
+    // a keyboard's focus shows on the pill, since its input is hidden
+    .range-box label:has(input:focus-visible),
+    .graph label:has(> input:focus-visible) {
+        outline: 2px solid var(--border-focus);
+        outline-offset: 2px;
+    }
+
     // their row wraps, so a narrow phone keeps every choice in view
     .graph :has(> label > input:is([type="radio"], [type="checkbox"])) {
         flex-wrap: wrap;
