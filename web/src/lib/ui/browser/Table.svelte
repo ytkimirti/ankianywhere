@@ -6,6 +6,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // desktop's browser/table: a virtualized list of cards or notes
     import { BrowserColumns_Alignment, BrowserRow_Color, type BrowserRow } from "@generated/anki/search_pb";
 
+    import { getLayout } from "$web/app/layout";
+
     import { longPress } from "../long-press";
     import type { BrowserModel } from "./model.svelte";
 
@@ -22,7 +24,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         onHeaderMenu: (event: MouseEvent) => void;
     } = $props();
 
-    const ROW_HEIGHT = 26;
+    // touch screens get rows a finger can hit
+    const touch = getLayout() !== "desktop";
+    const ROW_HEIGHT = touch ? 44 : 26;
     const OVERSCAN = 10;
 
     let viewport: HTMLDivElement;
@@ -158,7 +162,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 </script>
 
-<div class="table">
+<div class="table" class:touch style:--row-height="{ROW_HEIGHT}px">
     <div class="header" role="row" tabindex="-1" oncontextmenu={(e) => (e.preventDefault(), onHeaderMenu(e))}>
         {#each columns as column, i (column.key)}
             <button
@@ -314,6 +318,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         min-width: 0;
         &.center {
             text-align: center;
+        }
+    }
+    .touch {
+        font-size: 15px;
+        .header .cell {
+            min-height: 36px;
         }
     }
 </style>

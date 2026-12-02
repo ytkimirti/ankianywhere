@@ -439,4 +439,64 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         max-width: 90vw;
         text-align: center;
     }
+    /* touch screens: rows and buttons a finger can hit; on phones the buttons
+       share the dialog's width */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .dialog {
+            border-radius: 14px;
+        }
+        .dialog-buttons .btn {
+            min-height: 44px;
+            padding-inline: 1.25rem;
+        }
+        .choice,
+        .choice:hover,
+        .choice:active {
+            display: flex;
+            align-items: center;
+            min-height: 44px;
+            padding: 0 0.75rem;
+            box-sizing: border-box;
+        }
+        .choice + .choice {
+            box-shadow: inset 0 1px 0 var(--border-subtle);
+        }
+        .check {
+            min-height: 44px;
+            input {
+                width: 1.25rem;
+                height: 1.25rem;
+                flex: none;
+            }
+        }
+        .form-control,
+        .form-select {
+            min-height: 44px;
+        }
+    }
+
+    :global(:where([data-layout="phone"])) {
+        .dialog-backdrop {
+            padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+                max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+        }
+        .dialog {
+            padding: 1.25rem 1rem 1rem;
+            max-height: 100%;
+            box-sizing: border-box;
+        }
+        .dialog-buttons {
+            margin-top: 0.25rem;
+            .btn {
+                flex: 1 1 auto;
+            }
+        }
+        .choices {
+            max-height: 45vh;
+        }
+        .field {
+            flex-wrap: wrap;
+            gap: 0.35rem 1rem;
+        }
+    }
 </style>

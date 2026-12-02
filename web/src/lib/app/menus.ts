@@ -17,7 +17,15 @@ export interface MenuItem {
 /** null draws a separator. */
 export type MenuEntry = MenuItem | null;
 
-export interface OpenMenu {
+/** How a menu is shown on touch screens; desktop ignores these. */
+export interface MenuOptions {
+    /** Shows each top-level item's submenu as a titled section, rather than a row to open. */
+    sections?: boolean;
+    /** A heading over the sheet. */
+    title?: string;
+}
+
+export interface OpenMenu extends MenuOptions {
     id: number;
     items: MenuEntry[];
     x: number;
@@ -32,7 +40,11 @@ let nextId = 1;
  * Shows a menu at a point, or below an element. Plugins can add items to
  * menus through the hooks in $web/plugins before they are shown.
  */
-export function popupMenu(items: MenuEntry[], at: { x: number; y: number } | Element): void {
+export function popupMenu(
+    items: MenuEntry[],
+    at: { x: number; y: number } | Element,
+    options: MenuOptions = {},
+): void {
     let x: number;
     let y: number;
     if (at instanceof Element) {
@@ -42,7 +54,7 @@ export function popupMenu(items: MenuEntry[], at: { x: number; y: number } | Ele
     } else {
         ({ x, y } = at);
     }
-    openMenus.set([{ id: nextId++, items, x, y }]);
+    openMenus.set([{ id: nextId++, items, x, y, ...options }]);
 }
 
 export function closeMenus(): void {

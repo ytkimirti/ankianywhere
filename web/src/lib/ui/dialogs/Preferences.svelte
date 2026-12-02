@@ -627,4 +627,53 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         padding: 0.5rem 1rem;
         border-top: 1px solid var(--border-subtle);
     }
+    /* touch screens: tabs in one row that scrolls, rows and boxes a finger can hit */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .tabs {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            scrollbar-width: none;
+            button {
+                flex: none;
+                min-height: 44px;
+                padding: 0 1rem;
+            }
+        }
+        .content {
+            gap: 1.25rem;
+        }
+        h3 {
+            margin-top: 0.25rem;
+            font-size: 0.8rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--fg-subtle);
+        }
+        section {
+            gap: 0.25rem;
+        }
+        .row,
+        .check {
+            min-height: 44px;
+        }
+        .row {
+            select,
+            input {
+                min-height: 36px;
+                font-size: 16px;
+            }
+        }
+        .check input {
+            flex: none;
+            width: 1.3rem;
+            height: 1.3rem;
+        }
+        footer {
+            padding: 0.5rem 1rem;
+            :global(.btn) {
+                min-height: 44px;
+                padding-inline: 1.5rem;
+            }
+        }
+    }
 </style>

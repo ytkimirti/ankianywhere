@@ -305,7 +305,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                                 <tbody>
                                     {#each [[tr.actionsNew(), "new-count", 0], [tr.schedulingLearning(), "learn-count", 1], [tr.studyingToReview(), "review-count", 2]] as [title, klass, i] (klass)}
                                         <tr>
-                                            <td>{title}:</td>
+                                            <td class="count-title">{title}<span class="colon">:</span></td>
                                             <td>
                                                 <b>
                                                     <span class={klass as string}>{data.counts[i as number]}</span>
@@ -407,6 +407,68 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         table {
             // Bootstrap's reboot collapses them, losing cellspacing
             border-collapse: separate;
+        }
+    }
+    /* touch screens: the counts as tiles, and Study Now a large button below them */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .content {
+            padding: 1.5rem max(1rem, env(safe-area-inset-right)) 1.5rem max(1rem, env(safe-area-inset-left));
+        }
+        h3 {
+            font-size: 1.5rem;
+            margin-bottom: 0.25rem;
+        }
+        .study-table {
+            display: block;
+            width: auto;
+            max-width: 26rem;
+            > tbody,
+            > tbody > tr,
+            > tbody > tr > td {
+                display: block;
+                padding: 0;
+            }
+            > tbody > tr > td + td {
+                margin-top: 1rem;
+            }
+            table {
+                display: block;
+                border-spacing: 0;
+                > tbody {
+                    display: flex;
+                    gap: 0.5rem;
+                }
+                tr {
+                    flex: 1 1 0;
+                    display: flex;
+                    flex-direction: column-reverse;
+                    justify-content: flex-end;
+                    padding: 0.75rem 0.25rem;
+                    text-align: center;
+                    border-radius: 12px;
+                    background: var(--canvas-elevated);
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+                }
+                td {
+                    display: block;
+                    padding: 0;
+                }
+            }
+        }
+        .count-title {
+            margin-top: 0.15rem;
+            font-size: 0.8rem;
+            color: var(--fg-subtle);
+        }
+        .colon {
+            display: none;
+        }
+        b {
+            font-size: 1.6rem;
+            font-variant-numeric: tabular-nums;
+        }
+        .bury-count {
+            font-size: 0.8rem;
         }
     }
 </style>

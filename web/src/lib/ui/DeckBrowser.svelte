@@ -21,6 +21,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         setCollapsed,
     } from "$web/app/decks";
     import { showInfo } from "$web/app/dialogs";
+    import { layout } from "$web/app/layout";
     import { moveToState, resetCounter } from "$web/app/main";
     import { popupMenu, type MenuEntry } from "$web/app/menus";
     import { onOpChanges } from "$web/app/ops";
@@ -102,7 +103,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             { label: tr.actionsDelete(), action: () => removeDecksWithTooltip([node.deckId], node.name) },
         ];
         hooks.deckBrowserWillShowOptionsMenu.run(menu, node.deckId);
-        popupMenu(menu, { x: event.clientX, y: event.clientY });
+        popupMenu(menu, { x: event.clientX, y: event.clientY }, { title: node.name.split("::").at(-1) });
     }
 
     async function confirmUpgrade(): Promise<void> {
@@ -229,6 +230,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                             onclick={(e) => {
                                 if (e.shiftKey) {
                                     void selectDeck(node.deckId).then(refresh);
+                                } else if ($layout !== "desktop" && !(e.target as Element).closest("button, a")) {
+                                    // touch screens: the whole row opens the deck
+                                    void open(node.deckId);
                                 }
                             }}
                         >
@@ -452,5 +456,108 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     .plugin-content {
         max-width: 100%;
+    }
+    /* touch screens: full-width rows a finger can hit, which open the deck
+       anywhere but on the toggle and gear */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .content {
+            padding: 1rem max(0.75rem, env(safe-area-inset-right)) 1rem max(0.75rem, env(safe-area-inset-left));
+        }
+        table.decks {
+            width: 100%;
+            max-width: 40rem;
+            padding: 0.25rem 0.5rem 0.5rem;
+            border-radius: 14px;
+        }
+        th {
+            padding: 0.6rem 6px 0.5rem;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--fg-subtle);
+        }
+        .deck-header {
+            padding-inline-start: 10px;
+        }
+        tr.top-level-drag-row td {
+            height: 4px;
+            padding: 0;
+            font-size: 0;
+        }
+        tr.deck {
+            cursor: pointer;
+        }
+        tr.deck td {
+            height: 52px;
+            padding: 0 4px;
+        }
+        tr.deck td:first-child {
+            padding-inline-start: 6px;
+        }
+        tr.deck:active td {
+            background: var(--canvas-inset);
+        }
+        .decktd {
+            width: 100%;
+            min-width: 0;
+            max-width: 0;
+            text-overflow: ellipsis;
+            font-size: 1.05rem;
+        }
+        a.deck {
+            display: inline;
+            min-width: 0;
+            &:hover {
+                text-decoration: none;
+            }
+        }
+        .collapse-toggle,
+        .collapse-toggle:hover,
+        .collapse-toggle:active {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 44px;
+            vertical-align: middle;
+            font-size: 1.2rem;
+            color: var(--fg-subtle);
+        }
+        .count {
+            min-width: 2.25em;
+        }
+        .count-cell {
+            font-variant-numeric: tabular-nums;
+        }
+        .optscol {
+            width: 44px;
+        }
+        .opts {
+            padding: 0;
+        }
+        .gears-button,
+        .gears-button:hover,
+        .gears-button:active {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+        }
+        .gears-button:active {
+            background: var(--canvas-inset);
+        }
+        .gears {
+            width: 18px;
+            height: 18px;
+            padding: 0;
+            visibility: visible;
+            opacity: 0.55;
+        }
+        #studiedToday {
+            margin: 1.25rem 0;
+            font-size: 0.9rem;
+            color: var(--fg-subtle);
+        }
     }
 </style>

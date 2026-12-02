@@ -15,6 +15,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { warmCardOrigin } from "$web/app/cardframe";
     import { PLATFORM_CLASS, WEBVIEW_FONT } from "$web/app/card-messages";
     import { applyPendingUpdate, reloadApp, startServiceWorker } from "$web/app/pwa";
+    import { layout } from "$web/app/layout";
     import { fullScreen, hideTopBar, topBarHideMode } from "$web/app/settings";
     import { progressState } from "$web/app/progress";
     import { currentProfile } from "$web/app/profiles";
@@ -24,11 +25,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import DeckBrowser from "./DeckBrowser.svelte";
     import DialogHost from "./DialogHost.svelte";
     import MenuHost from "./MenuHost.svelte";
+    import MobileHeader from "./MobileHeader.svelte";
     import Overview from "./Overview.svelte";
     import ProfileManager from "./ProfileManager.svelte";
     import ProgressHost from "./ProgressHost.svelte";
     import Reviewer from "./Reviewer.svelte";
     import SyncStatus from "./SyncStatus.svelte";
+    import TabBar from "./TabBar.svelte";
     import Toolbar from "./Toolbar.svelte";
     import WindowHost from "./WindowHost.svelte";
 
@@ -343,7 +346,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <ProfileManager />
     {:else}
         {#if !toolbarHidden}
-            <Toolbar />
+            {#if $layout === "phone"}
+                <MobileHeader />
+            {:else}
+                <Toolbar />
+            {/if}
         {/if}
         <SyncStatus />
         <main class="main" style:font-family={WEBVIEW_FONT}>
@@ -355,6 +362,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 <Reviewer />
             {/if}
         </main>
+        <!-- the reviewer has its own bar at the bottom -->
+        {#if $layout === "phone" && $mainState !== "review"}
+            <TabBar />
+        {/if}
     {/if}
 </div>
 

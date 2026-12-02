@@ -178,4 +178,77 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             height: 100%;
         }
     }
+    /* touch screens: a header and close button a finger can hit; phones show
+       windows full screen (in landscape too), small ones as a sheet from the bottom */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .window-header {
+            min-height: 52px;
+            padding: max(0.25rem, env(safe-area-inset-top)) max(0.35rem, env(safe-area-inset-right)) 0.25rem
+                max(1rem, env(safe-area-inset-left));
+            box-sizing: border-box;
+        }
+        .window-title {
+            font-size: 1.05rem;
+        }
+        .window-close,
+        .window-close:hover,
+        .window-close:active {
+            width: 44px;
+            height: 44px;
+            font-size: 1.1rem;
+            color: var(--fg-subtle);
+        }
+        .window-close:active {
+            background: var(--canvas-inset);
+        }
+    }
+
+    :global(:where([data-layout="tablet"])) .app-window:not(.size-full) .window-header {
+        padding-top: 0.25rem;
+    }
+
+    :global(:where([data-layout="phone"])) {
+        .app-window:not(.size-sm) {
+            width: 100vw;
+            height: var(--app-height, 100dvh);
+            max-width: 100vw;
+            max-height: var(--app-height, 100dvh);
+            border-radius: 0;
+            border: none;
+            box-shadow: none;
+        }
+        .window-backdrop:has(> .size-sm) {
+            align-items: flex-end;
+        }
+        .app-window.size-sm {
+            width: 100%;
+            max-width: 36rem;
+            max-height: calc(var(--app-height, 100dvh) - max(1.5rem, env(safe-area-inset-top)));
+            border: none;
+            border-radius: 14px 14px 0 0;
+            padding-bottom: env(safe-area-inset-bottom);
+            animation: slide-up 0.2s ease-out;
+            .window-header {
+                padding-top: 0.25rem;
+            }
+        }
+        .window-body {
+            padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+        }
+        .app-window:not(.size-sm) .window-body {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+    }
+
+    @keyframes slide-up {
+        from {
+            transform: translateY(100%);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .app-window {
+            animation: none !important;
+        }
+    }
 </style>
