@@ -11,6 +11,10 @@
 import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test";
 import { get, writable } from "svelte/store";
 
+import { mockTranslations } from "./ftl-mock";
+
+mockTranslations();
+
 const { BackendError: BackendErrorProto, BackendError_Kind } = await import("@generated/anki/backend_pb");
 const { SyncCollectionResponse_ChangesRequired, SyncStatusResponse_Required } = await import("@generated/anki/sync_pb");
 const { BackendError } = await import("../src/lib/engine/client");

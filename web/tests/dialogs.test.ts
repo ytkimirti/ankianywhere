@@ -3,11 +3,12 @@
 
 // @ts-nocheck: run with `bun test web/tests`; bun:test has no types in this repo
 
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { get } from "svelte/store";
 
-// the generated translations are not resolvable here, and these tests need none
-mock.module("@generated/ftl", () => new Proxy({}, { get: () => () => "" }));
+import { mockTranslations } from "./ftl-mock";
+
+mockTranslations();
 const { dialogs, openDialog } = await import("../src/lib/app/dialogs");
 
 const request = { text: "waiting", buttons: [{ label: "Abort", value: "abort" }] };
