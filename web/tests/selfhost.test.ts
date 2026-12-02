@@ -14,6 +14,10 @@ test("the self-hosting template routes and proxies like the main deployment", ()
     for (const key of ["buildCommand", "outputDirectory", "installCommand", "framework"]) {
         delete selfhost[key];
     }
+    // the MCP server (api/mcp.py) runs only on the main deployment: self-hosted
+    // copies have no MCP_TOKEN_KEY or vendored Python libraries
+    delete main.functions;
+    main.rewrites = main.rewrites.filter((r: { source: string }) => !r.source.startsWith("/mcp"));
     expect(selfhost).toEqual(main);
     expect(read("../selfhost/api/ankiweb-proxy.js")).toBe(read("../api/ankiweb-proxy.js"));
 });
