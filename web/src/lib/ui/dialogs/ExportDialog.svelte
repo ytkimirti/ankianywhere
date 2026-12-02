@@ -180,7 +180,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <form class="export" onsubmit={(e) => (e.preventDefault(), void doExport())}>
     <label class="row">
-        <span>{tr.exportingExportFormat()}</span>
+        <span>{@html tr.exportingExportFormat()}</span>
         <select bind:value={format}>
             {#each formats as f (f.id)}
                 <option value={f.id}>{f.label} (.{f.ext})</option>
@@ -189,7 +189,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </label>
     {#if show.deckList}
         <label class="row">
-            <span>{tr.exportingInclude()}</span>
+            <span>{@html tr.exportingInclude()}</span>
             <select bind:value={deck} disabled={!!selection}>
                 <option value="">{selection ? tr.exportingSelectedNotes() : tr.exportingAllDecks()}</option>
                 {#each decks as d (d.id)}

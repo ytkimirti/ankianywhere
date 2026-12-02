@@ -76,7 +76,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     {#if error}
         <p class="error">{error}</p>
     {:else}
-        <p>{tr.mediaRecordingtime({ secs: elapsed.toFixed(1) })}</p>
+        <p>{@html tr.mediaRecordingtime({ secs: elapsed.toFixed(1) })}</p>
         <div class="meter" aria-hidden="true">
             <div class="level" style:width="{Math.min(100, level * 140)}%"></div>
         </div>
