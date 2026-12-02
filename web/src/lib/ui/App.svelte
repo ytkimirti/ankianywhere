@@ -57,8 +57,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
+    /** A desktop option: on touch the top bar has the only way back. */
     const toolbarHidden = $derived(
-        $mainState === "review" && $hideTopBar && ($topBarHideMode === 1 || $fullScreen),
+        $layout === "desktop" &&
+            $mainState === "review" &&
+            $hideTopBar &&
+            ($topBarHideMode === 1 || $fullScreen),
     );
 
     /** One tab at a time: the collection files can only be opened once. */

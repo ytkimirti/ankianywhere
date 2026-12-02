@@ -16,18 +16,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         openPreviousCardInfo,
     } from "$web/app/actions";
     import { CardFrame, cardFrameUrl } from "$web/app/cardframe";
-    import { getLayout } from "$web/app/layout";
-    import { moveToState, undoAction, undoInfo } from "$web/app/main";
-    import { popupMenu, type MenuEntry } from "$web/app/menus";
+    import { layout } from "$web/app/layout";
+    import { undoAction } from "$web/app/main";
+    import { popupMenu } from "$web/app/menus";
     import { matches } from "$web/app/keys";
     import { bar, DELETE_NOTE_KEY, reviewer, selectedEase } from "$web/app/reviewer";
-    import {
-        bottomBarHideMode,
-        fullScreen,
-        hideBottomBar,
-        hideTopBar,
-        topBarHideMode,
-    } from "$web/app/settings";
+    import { bottomBarHideMode, fullScreen, hideBottomBar } from "$web/app/settings";
     import { handleKey, mainWindowBlocked, setStateShortcuts, shortcutKeys, shortcutLabel } from "$web/app/shortcuts";
     import { windows } from "$web/app/windows";
 
@@ -36,21 +30,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let cardFrame: CardFrame | null = null;
     let now = $state(Date.now());
 
-    /** The top bar is hidden while reviewing (App.svelte), and with it a phone's header. */
-    const headerHidden = $derived($hideTopBar && ($topBarHideMode === 1 || $fullScreen));
-
     async function showContextMenu(): Promise<void> {
-        const menu: MenuEntry[] = await reviewer.contextMenu();
-        // a phone's header has the way back and Undo; without it, the sheet does
-        if (headerHidden && getLayout() === "phone") {
-            const undo = get(undoInfo);
-            menu.unshift(
-                { label: tr.actionsDecks(), action: () => moveToState("deckBrowser") },
-                { label: undo.undoText, disabled: !undo.canUndo, action: () => void undoAction() },
-                null,
-            );
-        }
-        popupMenu(menu, moreButton, { title: tr.studyingMore() });
+        popupMenu(await reviewer.contextMenu(), moreButton, { title: tr.studyingMore() });
     }
 
     onMount(() => {
@@ -119,8 +100,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     <footer
         class="reviewer-bar"
-        class:no-header={headerHidden}
-        hidden={$hideBottomBar && ($bottomBarHideMode === 1 || $fullScreen)}
+        hidden={$layout === "desktop" && $hideBottomBar && ($bottomBarHideMode === 1 || $fullScreen)}
     >
         <div class="side start">
             <button
@@ -286,7 +266,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         .middle {
             display: contents;
         }
-        .reviewer-bar:not(.no-header) .side.start > button:first-child {
+        // Edit is in the phone's header
+        .side.start > button:first-child {
             display: none;
         }
         // plugins' buttons are not this component's, so these selectors are global
@@ -314,11 +295,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         // a break between the row of other buttons and the answer buttons
         .reviewer-bar:has(
-                .side.start > :global(:nth-child(2)),
-                .middle > :global(:not(.ease, .show-answer)),
-                .side.end > :global(:not(:last-child))
-            ),
-        .reviewer-bar.no-header {
+                .side.start > :global(:not(:first-child, [hidden])),
+                .middle > :global(:not(.ease, .show-answer, [hidden])),
+                .side.end > :global(:not(:last-child, [hidden]))
+            ) {
             &::before {
                 content: "";
                 order: 0;
