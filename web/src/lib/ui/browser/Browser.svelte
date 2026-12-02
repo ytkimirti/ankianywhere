@@ -83,7 +83,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let busy = $state(false);
     const cleanups: (() => void)[] = [];
 
-    const editing = $derived(model.singleSelection !== null);
+    /**
+     * The row a touch and hold opened the menu for: on touch screens with
+     * separate list and editor screens, the list stays in view until that row
+     * is tapped or the selection changes.
+     */
+    let menuRow = $state.raw<bigint | null>(null);
+    const editing = $derived(model.singleSelection !== null && model.singleSelection !== menuRow);
+    $effect(() => {
+        if (menuRow !== null && model.singleSelection !== menuRow) {
+            menuRow = null;
+        }
+    });
 
     // Searching
     ////////////////////////////////////////////////////////////////////////
@@ -554,6 +565,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     async function showRowMenu(event: MouseEvent): Promise<void> {
+        menuRow = touchNarrow() ? model.singleSelection : null;
         const sections = await browserMenus(ctx);
         const byTitle = (i: number) => sections[i].items;
         // desktop's row context menu: the Cards and Notes menus
@@ -771,10 +783,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 />
             </aside>
         {/if}
-        <section class="list" aria-busy={busy}>
+        <section
+            class="list"
+            aria-busy={busy}
+            onclickcapture={(e) => {
+                if ((e.target as Element).closest("[role=row]")) {
+                    menuRow = null;
+                }
+            }}
+        >
             <Table
                 {model}
-                onActivate={() => editorFrame?.focus()}
+                onActivate={() => {
+                    menuRow = null;
+                    editorFrame?.focus();
+                }}
                 onContextMenu={(e) => void showRowMenu(e)}
                 onHeaderMenu={(e) => void showHeaderMenu(e)}
             />
