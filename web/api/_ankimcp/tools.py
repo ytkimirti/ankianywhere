@@ -38,6 +38,28 @@ class Tool:
     writes: bool = False
     destructive: bool = False
 
+    def prepare(self, args: Any) -> dict[str, Any]:
+        """Checks arguments against the schema, and repairs the shapes clients
+        commonly send instead: JSON or space/comma separated strings for
+        lists, numbers and booleans as strings."""
+        if not isinstance(args, dict):
+            raise UserError("arguments must be an object")
+        props = self.schema.get("properties", {})
+        out = {}
+        for key, value in args.items():
+            spec = props.get(key)
+            if spec is None:
+                raise UserError(f"unknown argument {key!r}; this tool takes {sorted(props)}")
+            if value is not None:
+                value = _coerce(key, spec, value)
+                if "enum" in spec and value not in spec["enum"]:
+                    raise UserError(f"{key} must be one of {spec['enum']}")
+            out[key] = value
+        missing = [key for key in self.schema.get("required", []) if out.get(key) is None]
+        if missing:
+            raise UserError(f"missing required argument(s): {', '.join(missing)}")
+        return out
+
     def describe(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -50,6 +72,44 @@ class Tool:
                 "openWorldHint": False,
             },
         }
+
+
+def _coerce(key: str, spec: dict[str, Any], value: Any) -> Any:
+    kind = spec.get("type")
+    if kind == "array" and isinstance(value, str):
+        text = value.strip()
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            value = parsed
+        elif spec.get("items", {}).get("type") == "object":
+            raise UserError(f"{key} must be a list of objects")
+        else:
+            value = [part for part in re.split(r"[,\s]+", text) if part]
+    if kind == "array" and not isinstance(value, list):
+        raise UserError(f"{key} must be a list")
+    if kind == "array" and spec.get("items", {}).get("type") == "integer":
+        try:
+            return [int(item) for item in value]
+        except (TypeError, ValueError):
+            raise UserError(f"{key} must be a list of whole numbers") from None
+    if kind == "integer":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise UserError(f"{key} must be a whole number") from None
+    if kind == "number":
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise UserError(f"{key} must be a number") from None
+    if kind == "boolean" and isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    if kind == "string" and not isinstance(value, str):
+        return str(value)
+    return value
 
 
 TOOLS: dict[str, Tool] = {}
@@ -84,11 +144,14 @@ def _text(html: str) -> str:
 
 
 def _deck_id(col: Collection, name: str, create: bool = False) -> int:
+    """create also means cards go there, which a filtered deck can't take."""
     did = col.decks.id_for_name(name)
     if did is None:
         if not create:
             raise UserError(f"No deck named {name!r}. Decks: {', '.join(d.name for d in col.decks.all_names_and_ids())}")
         did = col.decks.id(name, create=True)
+    elif create and col.decks.get(did).get("dyn"):
+        raise UserError(f"{name!r} is a filtered deck, which can't hold new or moved cards. Pick a normal deck.")
     return did
 
 
@@ -152,7 +215,8 @@ def _note(col: Collection, note: Note, full: bool, cards: bool = True) -> dict[s
 
 def _card_ids(col: Collection, args: dict[str, Any]) -> list[int]:
     if args.get("card_ids"):
-        return list(args["card_ids"])
+        # only ids that exist, so counts are real
+        return list(col.find_cards("cid:" + ",".join(str(int(c)) for c in args["card_ids"])))
     if args.get("query"):
         return list(col.find_cards(args["query"]))
     raise UserError("Pass card_ids or query.")
@@ -160,7 +224,7 @@ def _card_ids(col: Collection, args: dict[str, Any]) -> list[int]:
 
 def _note_ids(col: Collection, args: dict[str, Any]) -> list[int]:
     if args.get("note_ids"):
-        return list(args["note_ids"])
+        return list(col.find_notes("nid:" + ",".join(str(int(n)) for n in args["note_ids"])))
     if args.get("query"):
         return list(col.find_notes(args["query"]))
     raise UserError("Pass note_ids or query.")
@@ -436,7 +500,7 @@ def add_notes(col: Collection, args: dict[str, Any]):
                 raise UserError("the first field is empty")
             if state == 2 and not args.get("allow_duplicates"):
                 raise UserError("a note with this first field already exists")
-            if state in (3, 5):
+            if state == 3:
                 raise UserError("cloze note has no {{c1::...}} deletion")
             col.add_note(note, _deck_id(col, spec["deck"], create=True))
             results.append({"note_id": note.id, "cards": len(note.card_ids())})
@@ -470,10 +534,17 @@ def add_notes(col: Collection, args: dict[str, Any]):
     writes=True,
 )
 def update_notes(col: Collection, args: dict[str, Any]):
-    notes = []
+    notes: dict[int, Note] = {}
     for spec in args["notes"]:
-        note = col.get_note(spec["note_id"])
+        if not isinstance(spec, dict) or spec.get("note_id") is None:
+            raise UserError("each item needs a note_id")
+        nid = int(spec["note_id"])
+        # the same note listed twice gets both edits
+        note = notes.get(nid) or col.get_note(nid)
+        notes[nid] = note
         if spec.get("fields"):
+            if not isinstance(spec["fields"], dict):
+                raise UserError("fields must be an object keyed by field name")
             _fill(note, spec["fields"])
         if spec.get("tags") is not None:
             note.tags = _tags(spec["tags"])
@@ -481,8 +552,7 @@ def update_notes(col: Collection, args: dict[str, Any]):
             note.add_tag(tag)
         for tag in _tags(spec.get("remove_tags")):
             note.remove_tag(tag)
-        notes.append(note)
-    col.update_notes(notes)
+    col.update_notes(list(notes.values()))
     return {"updated": len(notes)}
 
 
@@ -511,6 +581,9 @@ def delete_notes(col: Collection, args: dict[str, Any]):
     writes=True,
 )
 def find_replace(col: Collection, args: dict[str, Any]):
+    if not args["find"]:
+        # an empty pattern matches between every character
+        raise UserError("find can't be empty. To set whole fields, use update_notes.")
     nids = _note_ids(col, args)
     if not nids:
         return {"changed_notes": 0, "note": "no notes matched"}
@@ -602,6 +675,11 @@ def manage_decks(col: Collection, args: dict[str, Any]):
     if action == "rename":
         if not args.get("new_name"):
             raise UserError("rename needs new_name")
+        if col.decks.id_for_name(args["new_name"]) not in (None, did):
+            raise UserError(
+                f"A deck named {args['new_name']!r} already exists. To merge, move the cards with "
+                "change_cards (action move), then delete the empty deck."
+            )
         col.decks.rename(did, args["new_name"])
         return {"renamed": True}
     if action == "delete":
@@ -640,7 +718,7 @@ def manage_decks(col: Collection, args: dict[str, Any]):
 
 @tool(
     "manage_tags",
-    "Tag actions: add or remove (tags on notes from note_ids or query), rename (tag -> new_name, also renames child tags), delete (removes tags from every note), clear_unused.",
+    "Tag actions: add or remove (tags on notes from note_ids or query), rename (tag -> new_name, also renames child tags), delete (removes tags from every note), clear_unused. AnkiWeb doesn't sync removals from the list of tag names, so a deleted tag's name can reappear in get_overview while no note carries it.",
     {
         "properties": {
             "action": {"type": "string", "enum": ["add", "remove", "rename", "delete", "clear_unused"]},
@@ -689,6 +767,8 @@ def _buttons(col: Collection, states) -> dict[str, str]:
     "study_next",
     "Gets the next card due for review in a deck (or the current deck), as plain text: question, answer, and the next interval each rating would give. Show the question, let the user answer, then call answer_card.",
     {"properties": {"deck": {"type": "string"}}},
+    # picking the deck touches the current-deck setting, which must be synced at once
+    writes=True,
 )
 def study_next(col: Collection, args: dict[str, Any]):
     previous = col.decks.get_current_id()

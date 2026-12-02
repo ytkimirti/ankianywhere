@@ -83,8 +83,8 @@ async def _call_tool(grant: tokens.Grant, params: dict[str, Any]) -> dict[str, A
     tool = TOOLS.get(params.get("name", ""))
     if not tool:
         return {"content": [{"type": "text", "text": f"Unknown tool {params.get('name')!r}"}], "isError": True}
-    args = params.get("arguments") or {}
     try:
+        args = tool.prepare(params.get("arguments") or {})
         out = await asyncio.to_thread(store.run, grant, lambda col: tool.fn(col, args), writes=tool.writes)
         text = json.dumps(out, ensure_ascii=False, default=str)
         return {"content": [{"type": "text", "text": text}], "isError": False}
