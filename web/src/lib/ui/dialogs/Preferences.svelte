@@ -36,6 +36,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { themeSetting, type ThemeSetting } from "$web/app/theme";
     import type { WindowHandle } from "$web/app/windows";
 
+    import AiConnect from "./AiConnect.svelte";
     import { LANGUAGES } from "./languages";
 
     let { win }: { win: WindowHandle } = $props();
@@ -405,6 +406,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     </button>
                 {/if}
             </section>
+            {#if syncUser !== null}
+                <AiConnect />
+            {/if}
             <section>
                 <h3>{tr.preferencesTabSynchronisation()}</h3>
                 <label class="check">

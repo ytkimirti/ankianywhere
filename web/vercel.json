@@ -2,6 +2,9 @@
     "$schema": "https://openapi.vercel.sh/vercel.json",
     "cleanUrls": false,
     "trailingSlash": false,
+    "functions": {
+        "api/mcp.py": { "maxDuration": 60, "excludeFiles": "{_app/**,_anki/**,engine/**,screenshots/**,*.html,*.js,*.css,*.png,*.svg,*.ico,*.webmanifest}" }
+    },
     "rewrites": [
         {
             "source": "/ankiweb-proxy/:host(ankiweb\\.net|[a-z0-9-]+\\.ankiweb\\.net)/sync/meta",
@@ -11,6 +14,9 @@
             "source": "/ankiweb-proxy/:host(ankiweb\\.net|[a-z0-9-]+\\.ankiweb\\.net)/:path*",
             "destination": "https://:host/:path*"
         },
+        { "source": "/mcp-link", "destination": "/api/mcp?action=link" },
+        { "source": "/mcp/:token", "destination": "/api/mcp?token=:token" },
+        { "source": "/mcp", "destination": "/api/mcp" },
         { "source": "/((?!_app/|_anki/|engine/).*)", "destination": "/index.html" }
     ],
     "headers": [

@@ -106,6 +106,7 @@ jobs:
           VITE_CARD_ORIGIN="$CARD_ORIGIN" ../node_modules/.bin/vite build
           node scripts/sw-integrity.mjs
           cp -r vercel.json api build/
+          scripts/vendor-mcp.sh build
 
       - name: Install Vercel CLI
         run: bun install --global vercel@62.1.0
