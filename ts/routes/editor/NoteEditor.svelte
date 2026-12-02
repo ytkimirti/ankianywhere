@@ -414,6 +414,20 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
+    async function saveFieldContent(index: number, content: string): Promise<void> {
+        const transformed = await transformContentBeforeSave(content);
+        if (note!.fields[index] === transformed) {
+            // Loading a note and leaving a field resave it unchanged, and Safari and
+            // Firefox leave the field when the browser hides the editor of a note
+            // just deleted. Saving that note fails, and the failed write clears the
+            // undo queue, so the deletion could not be undone.
+            return;
+        }
+        note!.fields[index] = transformed;
+        await updateCurrentNote();
+        await updateDuplicateDisplay();
+    }
+
     async function updateField(index: number, content: string): Promise<void> {
         let timer = fieldSaves.get(index);
         if (!timer) {
@@ -429,9 +443,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 );
             } else {
                 bridgeCommand(`key:${index}`);
-                note!.fields[index] = await transformContentBeforeSave(content);
-                await updateCurrentNote();
-                await updateDuplicateDisplay();
+                await saveFieldContent(index, content);
             }
         }, 600);
     }
@@ -1518,11 +1530,7 @@ components and functionality for general note editing.
                                 );
                             } else {
                                 bridgeCommand(`blur:${index}`);
-                                note!.fields[index] = await transformContentBeforeSave(
-                                    get(content),
-                                );
-                                await updateCurrentNote();
-                                await updateDuplicateDisplay();
+                                await saveFieldContent(index, get(content));
                             }
                         })}
                     on:mouseenter={() => {
