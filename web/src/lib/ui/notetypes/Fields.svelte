@@ -359,7 +359,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .buttons {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             .btn {
                 padding-inline: 0.25rem;
             }
@@ -373,6 +373,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .footer .btn {
             flex: 1;
+        }
+    }
+
+    // a portrait phone: two by two, so long translations (Reposition) still fit
+    @media (max-width: 480px) {
+        :global(:where([data-layout="phone"])) .buttons {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
 
