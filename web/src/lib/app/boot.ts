@@ -42,7 +42,9 @@ import {
     autoSyncingEnabled,
     maybeAutoSync,
     onSync,
+    startAutoSyncTimer,
     startPeriodicMediaSync,
+    stopAutoSyncTimer,
     stopMediaMonitoring,
     stopPeriodicMediaSync,
     suspendAutomaticSyncAndBackups,
@@ -171,6 +173,7 @@ export async function loadProfile(name: string, options: { restoredBackup?: bool
         }
     }, 5 * 60_000);
     startPeriodicMediaSync();
+    startAutoSyncTimer();
     void maybeAutoSync();
     return true;
 }
@@ -184,6 +187,7 @@ export async function unloadProfile(): Promise<boolean> {
     if (!(await closeAllWindows())) {
         return false;
     }
+    stopAutoSyncTimer();
     if (autoSyncingEnabled() && syncAuth() && navigator.onLine) {
         await syncCollectionAndMedia();
     }
