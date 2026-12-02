@@ -6,6 +6,7 @@ through the same library desktop Anki uses."""
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 import sqlite3
 import time
@@ -22,6 +23,7 @@ from .store import UserError
 
 MAX_FIELD = 400
 MAX_ROWS = 500
+SQL_SECONDS = 10
 
 QUEUE = {-3: "buried", -2: "buried", -1: "suspended", 0: "new", 1: "learning", 2: "review", 3: "learning", 4: "preview"}
 
@@ -76,8 +78,6 @@ def _text(html: str) -> str:
     html = re.sub(r"<br\s*/?>|</(div|p|li|tr|h\d)>", "\n", html, flags=re.I)
     html = re.sub(r"<(style|script)[^>]*>.*?</\1>", "", html, flags=re.I | re.S)
     html = re.sub(r"<[^>]+>", "", html)
-    import html as html_lib
-
     text = html_lib.unescape(html)
     return re.sub(r"\n\s*\n+", "\n", text).strip()
 
@@ -145,6 +145,10 @@ def _note(col: Collection, note: Note, full: bool, cards: bool = True) -> dict[s
     return out
 
 
+# Empty id lists reach the backend as "every note" in some calls (find and
+# replace), so callers return early when nothing matched.
+
+
 def _card_ids(col: Collection, args: dict[str, Any]) -> list[int]:
     if args.get("card_ids"):
         return list(args["card_ids"])
@@ -178,7 +182,7 @@ SEARCH_HELP = (
     "Anki search syntax: deck:Name (deck:\"A B\", deck:A::B), tag:x, note:\"Basic\", is:due, is:new, "
     "is:review, is:suspended, is:buried, flag:1, prop:ivl>=30, prop:lapses>3, rated:7, rated:1:1 "
     "(failed today), added:7, introduced:1, front:*text*, \"exact phrase\", re:regex, -negate, "
-    "a OR b, (grouping). Empty string matches everything."
+    "a OR b, (grouping). An empty query lists everything."
 )
 
 
@@ -186,11 +190,11 @@ SEARCH_HELP = (
 ##########################################################################
 
 
-@tool("get_overview", "Start here. Lists every deck with today's new/learning/review counts, card and note totals, note types with their fields, tags, and today's study summary.", {"properties": {}})
+@tool("get_overview", "Start here. Lists every deck with today's new/learning/review counts, card and note totals, note types with their fields, the first 300 tags, and today's study summary.", {"properties": {}})
 def get_overview(col: Collection, args: dict[str, Any]):
     decks = []
 
-    def walk(node, depth=0):
+    def walk(node):
         for child in node.children:
             decks.append({
                 "name": col.decks.name(child.deck_id),
@@ -200,15 +204,17 @@ def get_overview(col: Collection, args: dict[str, Any]):
                 "review": child.review_count,
                 "cards": col.decks.card_count(child.deck_id, include_subdecks=False),
             })
-            walk(child, depth + 1)
+            walk(child)
 
     walk(col.sched.deck_due_tree())
+    tags = col.tags.all()
     return {
         "notes": col.note_count(),
         "cards": col.card_count(),
         "decks": decks,
         "note_types": [{"name": m["name"], "fields": [f["name"] for f in m["flds"]], "cloze": m["type"] == 1} for m in col.models.all()],
-        "tags": col.tags.all()[:300],
+        "tags": tags[:300],
+        "tags_total": len(tags),
         "studied_today": _text(col.studied_today()),
         "fsrs": bool(col.get_config("fsrs", False)),
     }
@@ -230,6 +236,8 @@ def get_overview(col: Collection, args: dict[str, Any]):
 def search(col: Collection, args: dict[str, Any]):
     limit = min(int(args.get("limit", 50)), MAX_ROWS)
     offset = int(args.get("offset", 0))
+    limit = max(1, limit)
+    offset = max(0, offset)
     if args.get("kind") == "cards":
         ids = col.find_cards(args["query"], order=True)
         items = []
@@ -272,7 +280,7 @@ def card_history(col: Collection, args: dict[str, Any]):
 
 @tool(
     "review_stats",
-    "Reviews per day for the last N days: count, time spent, and the share of reviews of mature/young cards answered correctly. Optionally limited to cards matching a search.",
+    "Reviews per day for the last N days: count, minutes spent, and review_retention (share of review-card answers that were not Again). Optionally limited to cards matching a search.",
     {"properties": {"days": {"type": "integer", "default": 30, "maximum": 3650}, "query": {"type": "string"}}},
 )
 def review_stats(col: Collection, args: dict[str, Any]):
@@ -324,12 +332,17 @@ def sql_query(col: Collection, args: dict[str, Any]):
             return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
         conn.set_authorizer(authorize)
+        give_up = time.time() + SQL_SECONDS
+        conn.set_progress_handler(lambda: int(time.time() > give_up), 10_000)
         try:
             cur = conn.execute(args["sql"])
         except sqlite3.Error as err:
             raise UserError(f"SQL error: {err}") from err
+        try:
+            rows = cur.fetchmany(MAX_ROWS + 1)
+        except sqlite3.OperationalError as err:
+            raise UserError(f"SQL error (queries stop after {SQL_SECONDS}s): {err}") from err
         columns = [d[0] for d in cur.description or []]
-        rows = cur.fetchmany(MAX_ROWS + 1)
         return {
             "columns": columns,
             "rows": [[_short(v, 300) if isinstance(v, str) else v for v in row] for row in rows[:MAX_ROWS]],
@@ -371,6 +384,10 @@ def add_notes(col: Collection, args: dict[str, Any]):
     results = []
     for spec in args["notes"]:
         try:
+            if not isinstance(spec, dict) or not isinstance(spec.get("deck"), str) or not spec["deck"].strip():
+                raise UserError("each note needs a deck name")
+            if not isinstance(spec.get("fields"), (dict, list)):
+                raise UserError("fields must be an object keyed by field name, or a list")
             note = col.new_note(_note_type(col, spec.get("note_type") or "Basic"))
             _fill(note, spec["fields"])
             note.tags = list(spec.get("tags") or [])
@@ -383,8 +400,8 @@ def add_notes(col: Collection, args: dict[str, Any]):
                 raise UserError("cloze note has no {{c1::...}} deletion")
             col.add_note(note, _deck_id(col, spec["deck"], create=True))
             results.append({"note_id": note.id, "cards": len(note.card_ids())})
-        except UserError as err:
-            results.append({"error": str(err)})
+        except Exception as err:  # one bad note must not undo the others
+            results.append({"error": str(err) if isinstance(err, UserError) else f"{type(err).__name__}: {err}"})
     return {"added": sum(1 for r in results if "note_id" in r), "results": results}
 
 
@@ -431,6 +448,8 @@ def update_notes(col: Collection, args: dict[str, Any]):
 
 @tool("delete_notes", "Deletes notes and all their cards and review history. Confirm with the user first.", {"properties": {"note_ids": IDS}, "required": ["note_ids"]}, writes=True, destructive=True)
 def delete_notes(col: Collection, args: dict[str, Any]):
+    if not args["note_ids"]:
+        return {"deleted": 0}
     return {"deleted": col.remove_notes(args["note_ids"]).count}
 
 
@@ -452,8 +471,11 @@ def delete_notes(col: Collection, args: dict[str, Any]):
     writes=True,
 )
 def find_replace(col: Collection, args: dict[str, Any]):
+    nids = _note_ids(col, args)
+    if not nids:
+        return {"changed_notes": 0, "note": "no notes matched"}
     out = col.find_and_replace(
-        note_ids=_note_ids(col, args),
+        note_ids=nids,
         search=args["find"],
         replacement=args["replace"],
         regex=bool(args.get("regex")),
@@ -544,6 +566,8 @@ def manage_decks(col: Collection, args: dict[str, Any]):
         return {"renamed": True}
     if action == "delete":
         return {"deleted_cards": col.decks.remove([did]).count}
+    if col.decks.get(did).get("dyn"):
+        raise UserError(f"{name!r} is a filtered deck, which has no daily limits or preset.")
     conf = col.decks.config_dict_for_deck_id(did)
     if action == "set_limits":
         new, rev = args.get("new_per_day"), args.get("reviews_per_day")
@@ -597,6 +621,8 @@ def manage_tags(col: Collection, args: dict[str, Any]):
         if not tags:
             raise UserError("pass tags")
         nids = _note_ids(col, args)
+        if not nids:
+            return {"changed_notes": 0, "note": "no notes matched"}
         fn = col.tags.bulk_add if action == "add" else col.tags.bulk_remove
         return {"changed_notes": fn(nids, tags).count}
     if action == "rename":
@@ -625,12 +651,19 @@ def _buttons(col: Collection, states) -> dict[str, str]:
     {"properties": {"deck": {"type": "string"}}},
 )
 def study_next(col: Collection, args: dict[str, Any]):
+    previous = col.decks.get_current_id()
     if args.get("deck"):
+        # the queue follows the current deck; put the user's choice back after
         col.decks.select(_deck_id(col, args["deck"]))
-    queued = col.sched.get_queued_cards(fetch_limit=1)
+    try:
+        queued = col.sched.get_queued_cards(fetch_limit=1)
+        current = col.decks.get_current_id()
+    finally:
+        if col.decks.get_current_id() != previous:
+            col.decks.select(previous)
     remaining = {"new": queued.new_count, "learning": queued.learning_count, "review": queued.review_count}
     if not queued.cards:
-        return {"done": True, "deck": col.decks.name(col.decks.get_current_id()), "remaining": remaining}
+        return {"done": True, "deck": col.decks.name(current), "remaining": remaining}
     top = queued.cards[0]
     card = Card(col, backend_card=top.card)
     question = card.question()

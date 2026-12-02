@@ -24,6 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "_vendor"))
 sys.path.insert(0, HERE)
 
+from anki.errors import NotFoundError  # noqa: E402
+
 from _ankimcp import store, tokens  # noqa: E402
 from _ankimcp.tools import TOOLS  # noqa: E402
 
@@ -88,6 +90,10 @@ async def _call_tool(grant: tokens.Grant, params: dict[str, Any]) -> dict[str, A
         return {"content": [{"type": "text", "text": text}], "isError": False}
     except store.UserError as err:
         return {"content": [{"type": "text", "text": str(err)}], "isError": True}
+    except NotFoundError as err:
+        # the backend's text suggests Check Database, which misleads here
+        detail = str(err).rsplit(". ", 1)[-1]
+        return {"content": [{"type": "text", "text": f"Not found: {detail}"}], "isError": True}
     except Exception as err:
         traceback.print_exc()
         return {"content": [{"type": "text", "text": f"{type(err).__name__}: {err}"}], "isError": True}
