@@ -32,6 +32,8 @@ export interface OpenMenu extends MenuOptions {
     y: number;
     /** The top of the element the menu opened below, if any. */
     anchorTop?: number;
+    /** That element, so a tablet's popover can follow it when the screen turns or resizes. */
+    anchor?: Element;
 }
 
 export const openMenus = writable<OpenMenu[]>([]);
@@ -58,7 +60,7 @@ export function popupMenu(
     } else {
         ({ x, y } = at);
     }
-    openMenus.set([{ id: nextId++, items, x, y, anchorTop, ...options }]);
+    openMenus.set([{ id: nextId++, items, x, y, anchorTop, anchor: at instanceof Element ? at : undefined, ...options }]);
 }
 
 export function closeMenus(): void {
