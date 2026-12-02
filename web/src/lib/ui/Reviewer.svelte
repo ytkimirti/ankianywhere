@@ -16,11 +16,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         openPreviousCardInfo,
     } from "$web/app/actions";
     import { CardFrame, cardFrameUrl } from "$web/app/cardframe";
-    import { undoAction } from "$web/app/main";
-    import { popupMenu } from "$web/app/menus";
+    import { getLayout } from "$web/app/layout";
+    import { moveToState, undoAction, undoInfo } from "$web/app/main";
+    import { popupMenu, type MenuEntry } from "$web/app/menus";
     import { matches } from "$web/app/keys";
     import { bar, DELETE_NOTE_KEY, reviewer, selectedEase } from "$web/app/reviewer";
-    import { bottomBarHideMode, fullScreen, hideBottomBar } from "$web/app/settings";
+    import {
+        bottomBarHideMode,
+        fullScreen,
+        hideBottomBar,
+        hideTopBar,
+        topBarHideMode,
+    } from "$web/app/settings";
     import { handleKey, mainWindowBlocked, setStateShortcuts, shortcutKeys, shortcutLabel } from "$web/app/shortcuts";
     import { windows } from "$web/app/windows";
 
@@ -29,8 +36,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let cardFrame: CardFrame | null = null;
     let now = $state(Date.now());
 
+    /** The top bar is hidden while reviewing (App.svelte), and with it a phone's header. */
+    const headerHidden = $derived($hideTopBar && ($topBarHideMode === 1 || $fullScreen));
+
     async function showContextMenu(): Promise<void> {
-        popupMenu(await reviewer.contextMenu(), moreButton, { title: tr.studyingMore() });
+        const menu: MenuEntry[] = await reviewer.contextMenu();
+        // a phone's header has the way back and Undo; without it, the sheet does
+        if (headerHidden && getLayout() === "phone") {
+            const undo = get(undoInfo);
+            menu.unshift(
+                { label: tr.actionsDecks(), action: () => moveToState("deckBrowser") },
+                { label: undo.undoText, disabled: !undo.canUndo, action: () => void undoAction() },
+                null,
+            );
+        }
+        popupMenu(menu, moreButton, { title: tr.studyingMore() });
     }
 
     onMount(() => {
@@ -97,7 +117,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <div class="reviewer">
     <iframe bind:this={frame} class="card-frame" src={cardFrameUrl()} title={tr.studyingStudyNow()}></iframe>
 
-    <footer class="reviewer-bar" hidden={$hideBottomBar && ($bottomBarHideMode === 1 || $fullScreen)}>
+    <footer
+        class="reviewer-bar"
+        class:no-header={headerHidden}
+        hidden={$hideBottomBar && ($bottomBarHideMode === 1 || $fullScreen)}
+    >
         <div class="side start">
             <button
                 type="button"
@@ -243,29 +267,58 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
     /* phones: Show Answer and the answer buttons fill the bar, with their
-       counts and times inside them; Edit, Flag and Undo are in the header */
+       counts and times inside them, and More beside them. Edit, Flag and Undo
+       are in the header, so the bar's Edit shows only when the header is
+       hidden. Buttons plugins add to either side or beside the answer buttons
+       go on a row of their own above them. */
     :global(:where([data-layout="phone"])) {
         .reviewer-bar {
-            grid-template-columns: 1fr auto;
+            display: flex;
+            flex-wrap: wrap;
             align-items: stretch;
             gap: 6px;
             min-height: 0;
             padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
                 max(8px, env(safe-area-inset-left));
         }
+        // the sides' and middle's buttons share the bar's rows
         .side.start,
-        .side.end .stattxt {
+        .middle {
+            display: contents;
+        }
+        .reviewer-bar:not(.no-header) .side.start > button:first-child {
             display: none;
         }
+        // plugins' buttons are not this component's, so these selectors are global
+        .side.start > :global(*),
+        .middle > :global(:not(.ease, .show-answer)) {
+            order: -1;
+            flex: 1 1 auto;
+        }
+        // a break between the row of other buttons and the answer buttons
+        .reviewer-bar:has(.side.start > :global(:nth-child(2)), .middle > :global(:not(.ease, .show-answer))),
+        .reviewer-bar.no-header {
+            &::before {
+                content: "";
+                order: 0;
+                flex-basis: 100%;
+                height: 0;
+                margin-bottom: -6px;
+            }
+        }
+        .show-answer,
+        .ease {
+            order: 1;
+        }
         .side.end {
+            order: 2;
+            flex: none;
             display: flex;
             align-items: stretch;
             gap: 6px;
         }
-        .middle {
-            flex-wrap: nowrap;
-            align-items: stretch;
-            gap: 6px;
+        .side.end .stattxt {
+            display: none;
         }
         .side.end > button {
             min-width: 0;

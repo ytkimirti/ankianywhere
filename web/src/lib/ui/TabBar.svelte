@@ -36,8 +36,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         { key: "stats", label: trq.qtMiscStats(), action: actions.onStats, active: false },
     ] as const);
 
+    /** The menu the More tab opened, while it is open. */
+    let moreMenu = $state<number | null>(null);
+
     function more(event: MouseEvent): void {
         showMainMenu(event.currentTarget as Element, { title: $currentProfile ?? undefined });
+        moreMenu = $openMenus[0]?.id ?? null;
     }
 </script>
 
@@ -63,7 +67,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         </span>
         <span class="label">{trq.qtMiscSync()}</span>
     </button>
-    <button type="button" class="tab" aria-expanded={$openMenus.length > 0} onclick={more}>
+    <button type="button" class="tab" aria-expanded={moreMenu !== null && $openMenus[0]?.id === moreMenu} onclick={more}>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.more}</svg>
         <span class="label">More</span>
     </button>
