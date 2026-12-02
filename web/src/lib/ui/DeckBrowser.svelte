@@ -503,6 +503,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             text-overflow: ellipsis;
             font-size: 1.05rem;
         }
+        // a plugin's extra columns (Enhance main window): the names keep their
+        // width and the table scrolls sideways, as on a computer
+        table.decks:has(> :global(thead th:not(.deck-header, .count, .optscol))) {
+            width: auto;
+            max-width: none;
+            .decktd {
+                width: auto;
+                max-width: none;
+                white-space: nowrap;
+            }
+        }
         a.deck {
             display: inline;
             min-width: 0;
