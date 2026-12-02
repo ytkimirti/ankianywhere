@@ -1,7 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { getSelection } from "@tslib/cross-browser";
+import { getSelection, setRange } from "@tslib/cross-browser";
 
 import { findNodeFromCoordinates } from "./node";
 import type { SelectionLocation, SelectionLocationContent } from "./selection";
@@ -23,9 +23,9 @@ function setSelectionToLocationContent(
 
     if (location.direction === "forward") {
         range.setEnd(focusNode!, focusOffset!);
-        selection.addRange(range);
+        setRange(selection, range);
     } /* location.direction === "backward" */ else {
-        selection.addRange(range);
+        setRange(selection, range);
         selection.extend(focusNode!, focusOffset!);
     }
 }
@@ -44,7 +44,7 @@ export function restoreSelection(base: Node, location: SelectionLocation): void 
 
     if (location.collapsed) {
         range.collapse(true);
-        selection.addRange(range);
+        setRange(selection, range);
     } else {
         setSelectionToLocationContent(
             base,

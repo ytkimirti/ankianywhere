@@ -16,7 +16,43 @@ export function getSelection(element: Node): Selection | null {
         return root.getSelection();
     }
 
-    return document.getSelection();
+    const selection = document.getSelection();
+    if (selection && root instanceof ShadowRoot) {
+        shadowRoots.set(selection, root);
+    }
+    return selection;
+}
+
+/** The shadow root each document selection was last asked for (see getRange). */
+const shadowRoots = new WeakMap<Selection, ShadowRoot>();
+
+type ComposedRanges = (...args: unknown[]) => StaticRange[];
+
+/**
+ * WebKit has no .getSelection on ShadowRoot either, and its document
+ * selection reports the shadow host instead of the nodes inside the shadow
+ * root. getComposedRanges, given the root, reports those nodes.
+ */
+function composedRange(selection: Selection, root: ShadowRoot): Range | null {
+    const getComposedRanges = (selection as unknown as { getComposedRanges?: ComposedRanges })
+        .getComposedRanges;
+    if (!getComposedRanges) {
+        return null;
+    }
+    for (const args of [[{ shadowRoots: [root] }], [root]]) {
+        try {
+            const [composed] = getComposedRanges.apply(selection, args);
+            if (composed && composed.startContainer.getRootNode() === root) {
+                const range = document.createRange();
+                range.setStart(composed.startContainer, composed.startOffset);
+                range.setEnd(composed.endContainer, composed.endOffset);
+                return range;
+            }
+        } catch {
+            // the other signature
+        }
+    }
+    return null;
 }
 
 /**
@@ -26,8 +62,34 @@ export function getSelection(element: Node): Selection | null {
  */
 export function getRange(selection: Selection): Range | null {
     const rangeCount = selection.rangeCount;
+    const range = rangeCount === 0 ? null : selection.getRangeAt(rangeCount - 1);
 
-    return rangeCount === 0 ? null : selection.getRangeAt(rangeCount - 1);
+    const root = shadowRoots.get(selection);
+    if (root && range?.startContainer.getRootNode() !== root) {
+        const inside = composedRange(selection, root);
+        if (inside) {
+            // a copy: callers that change it must add it to the selection again
+            return inside;
+        }
+    }
+    return range;
+}
+
+/**
+ * Makes the range the selection. WebKit does not add a range inside a shadow
+ * root to the selection, but moves the selection to its ends.
+ */
+export function setRange(selection: Selection, range: Range): void {
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (selection.rangeCount === 0) {
+        selection.setBaseAndExtent(
+            range.startContainer,
+            range.startOffset,
+            range.endContainer,
+            range.endOffset,
+        );
+    }
 }
 
 /**

@@ -1,7 +1,7 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { getRange, getSelection } from "@tslib/cross-browser";
+import { getRange, getSelection, setRange } from "@tslib/cross-browser";
 import { asyncNoop } from "@tslib/functional";
 import { registerPackage } from "@tslib/runtime-require";
 import type { Readable } from "svelte/store";
@@ -40,8 +40,7 @@ function surroundAndSelect<T>(
         ? unsurround(range, base, format)
         : surround(range, base, format);
 
-    selection.removeAllRanges();
-    selection.addRange(surroundedRange);
+    setRange(selection, surroundedRange);
 }
 
 function removeFormats(
@@ -152,8 +151,7 @@ export class Surrounder<T = unknown> {
 
             const clearedRange = removeFormats(range, base, exclusive);
             const surroundedRange = surround(clearedRange, base, format);
-            selection.removeAllRanges();
-            selection.addRange(surroundedRange);
+            setRange(selection, surroundedRange);
             selection.collapseToEnd();
         });
     }
@@ -195,8 +193,7 @@ export class Surrounder<T = unknown> {
                     remainingFormats,
                     reformat,
                 );
-                selection.removeAllRanges();
-                selection.addRange(clearedRange);
+                setRange(selection, clearedRange);
                 selection.collapseToEnd();
             },
             { once: true },
@@ -311,8 +308,7 @@ export class Surrounder<T = unknown> {
 
         const clearedRange = removeFormats(range, base, exclusives);
         const surroundedRange = surround(clearedRange, base, format);
-        selection.removeAllRanges();
-        selection.addRange(surroundedRange);
+        setRange(selection, surroundedRange);
     }
 
     /**
@@ -387,8 +383,7 @@ export class Surrounder<T = unknown> {
             activeFormats.map(({ format }) => format),
             reformats,
         );
-        selection.removeAllRanges();
-        selection.addRange(surroundedRange);
+        setRange(selection, surroundedRange);
     }
 }
 

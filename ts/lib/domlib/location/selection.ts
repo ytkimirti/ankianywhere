@@ -30,15 +30,26 @@ export function getSelectionLocation(base: Node): SelectionLocation | null {
     }
 
     const collapsed = range.collapsed;
-    const anchorCoordinates = getNodeCoordinates(selection.anchorNode!, base);
-    const anchor = { coordinates: anchorCoordinates, offset: selection.anchorOffset };
+    let anchorNode = selection.anchorNode!;
+    let anchorOffset = selection.anchorOffset;
+    let focusNode = selection.focusNode!;
+    let focusOffset = selection.focusOffset;
+    if (!anchorNode || !base.contains(anchorNode)) {
+        // WebKit reports the shadow host; the range holds the nodes inside it
+        anchorNode = range.startContainer;
+        anchorOffset = range.startOffset;
+        focusNode = range.endContainer;
+        focusOffset = range.endOffset;
+    }
+    const anchorCoordinates = getNodeCoordinates(anchorNode, base);
+    const anchor = { coordinates: anchorCoordinates, offset: anchorOffset };
 
     if (collapsed) {
         return { anchor, collapsed };
     }
 
-    const focusCoordinates = getNodeCoordinates(selection.focusNode!, base);
-    const focus = { coordinates: focusCoordinates, offset: selection.focusOffset };
+    const focusCoordinates = getNodeCoordinates(focusNode, base);
+    const focus = { coordinates: focusCoordinates, offset: focusOffset };
     const order = compareLocations(anchor, focus);
 
     const direction = order === Position.After ? "backward" : "forward";
