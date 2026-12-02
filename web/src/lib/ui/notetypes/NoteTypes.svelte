@@ -316,16 +316,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 & + li {
                     border-top: 1px solid var(--border-subtle);
                 }
-                &.selected {
-                    background: transparent;
-                }
                 &:active {
                     background: var(--canvas-inset);
                 }
-            }
-            // a tablet keyboard's arrows and Enter act on the selected row: show it
-            &:focus-visible li.selected {
-                background: color-mix(in srgb, var(--border-focus) 35%, transparent);
             }
         }
         .name {

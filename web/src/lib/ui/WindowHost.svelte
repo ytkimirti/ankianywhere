@@ -230,7 +230,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         &.size-md,
         &.size-lg {
-            height: min(60rem, calc(var(--app-height, 100dvh) - 4rem));
+            height: min(60rem, calc(var(--app-height, 100dvh) - 2rem));
         }
     }
 

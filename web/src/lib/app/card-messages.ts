@@ -62,18 +62,12 @@ const STANDARD_CSS = `html { font-family: ${WEBVIEW_FONT}; }\n`
 textarea:focus, input:focus, input[type]:focus, .uneditable-input:focus, div[contenteditable="true"]:focus {
     outline: 0 none; border-color: var(--border-focus); }`);
 
-/** Pages' controls on touch screens (host.ts sets data-layout on frames' documents). */
-const TOUCH_CSS = `:where([data-layout="phone"], [data-layout="tablet"]) .action-buttons {
-    --buttons-size: 44px; flex-wrap: wrap; row-gap: 8px; padding-bottom: 4px; }
-:where([data-layout="phone"], [data-layout="tablet"]) .action-buttons button { font-size: 16px; }
-:where([data-layout="phone"]) .action-buttons .action-text { margin: 0 0.4rem; }`;
-
 /** Applies the app's theme classes to a frame's document. */
 export function applyThemeClasses(doc: Document, night: boolean, reduceMotion: boolean): void {
     if (!doc.getElementById("anki-standard-css")) {
         const style = doc.createElement("style");
         style.id = "anki-standard-css";
-        style.textContent = STANDARD_CSS + TOUCH_CSS;
+        style.textContent = STANDARD_CSS;
         // after the page's stylesheets, as desktop has it after webview.css and
         // Svelte pages' styles; a card's own styles are in the body, later still
         doc.head?.append(style);

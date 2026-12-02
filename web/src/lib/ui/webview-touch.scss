@@ -93,6 +93,17 @@
         }
     }
 
+    // the editor's footer (Add, History, Close, Help): finger-sized, wrapping
+    .action-buttons {
+        --buttons-size: 44px;
+        flex-wrap: wrap;
+        row-gap: 8px;
+        padding-bottom: 4px;
+        button {
+            font-size: 16px;
+        }
+    }
+
     // a graph's own choices as pills: its range filled like the page's range,
     // its on/off toggles (Backlog...) outlined with a tick
     .graph label:has(> input[type="radio"]),
@@ -106,7 +117,9 @@
         border-radius: 16px;
         background: color-mix(in srgb, var(--fg) 8%, transparent);
         font-size: 14px;
-        white-space: nowrap;
+        // a long toggle (German "Card Counts") wraps inside its pill
+        max-width: 100%;
+        text-align: center;
         cursor: pointer;
         &:has(input:checked) {
             background: var(--button-primary-bg);
@@ -149,6 +162,14 @@
         .label {
             line-height: 38px;
         }
+        // the arrow's cell fills the taller box too (upstream sizes it by
+        // percentage, which a min-height alone doesn't resolve)
+        .chevron {
+            min-height: 38px;
+            align-self: stretch;
+            display: flex;
+            align-items: center;
+        }
     }
 
     .spin-box input {
@@ -172,14 +193,6 @@
         padding-inline: 10px;
     }
 
-    // the editor's footer buttons
-    .action-buttons {
-        flex-wrap: wrap;
-        row-gap: 6px;
-        .label-button {
-            min-height: 44px;
-        }
-    }
 }
 
 // phones, Add's footer (Help, Close, History, Add): Add on the right taking
@@ -188,7 +201,6 @@
 [data-layout="phone"] {
     .action-buttons:has(> .action-button + .action-button) {
         flex-direction: row !important;
-        flex-wrap: wrap;
         align-items: stretch;
         gap: 6px;
         .action-button {
