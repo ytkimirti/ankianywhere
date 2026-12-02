@@ -57,7 +57,7 @@ export interface AutoSyncSituation {
  */
 export type AutoSyncBlock = "off" | "loggedOut" | "offline" | "fullSync" | "syncing" | "busy" | "reviewing" | "screen";
 
-export const WAIT_FOR_USER: ReadonlySet<AutoSyncBlock> = new Set(["syncing", "busy", "reviewing", "screen"]);
+export const WAIT_FOR_USER: ReadonlySet<AutoSyncBlock> = new Set(["busy", "reviewing", "screen"]);
 
 export function autoSyncBlock(s: AutoSyncSituation): AutoSyncBlock | null {
     if (!s.profileOpen || !s.enabled) {
@@ -98,13 +98,14 @@ export function autoSyncWanted(
 
 /**
  * Whether changes made here may sync now, as far as undo goes: the page is
- * being left, or the user has been away, or the changes have rested long
- * enough, or have waited `maxWaitMs` during a long session of changes.
- * Without changes here there is nothing to undo.
+ * hidden as this runs, so it may never be shown again, or the changes have
+ * rested long enough, or have waited `maxWaitMs` during a long session of
+ * changes. Without changes here there is nothing to undo, so other devices'
+ * changes can be fetched at any time.
  */
 export function autoSyncDue(options: {
     trigger: AutoSyncTrigger;
-    pull: boolean;
+    hidden: boolean;
     localChanges: boolean;
     now: number;
     lastChangeAt: number;
@@ -112,10 +113,43 @@ export function autoSyncDue(options: {
     maxWaitMs: number;
 }): boolean {
     const o = options;
-    if (o.trigger === "hidden" || o.trigger === "hiddenRetry" || o.pull || !o.localChanges) {
+    if (!o.localChanges || ((o.trigger === "hidden" || o.trigger === "hiddenRetry") && o.hidden)) {
         return true;
     }
     return o.now - o.lastChangeAt >= AUTO_SYNC_QUIET_MS || o.now - o.firstChangeAt >= o.maxWaitMs;
+}
+
+/** After background syncs failed in a row, the next waits this long: a network that hangs would hold the app. */
+const BACKOFF_MINUTES = [1, 2, 5, 10, 15];
+
+export function autoSyncBackoffMs(failures: number): number {
+    if (failures <= 0) {
+        return 0;
+    }
+    return BACKOFF_MINUTES[Math.min(failures, BACKOFF_MINUTES.length) - 1] * 60_000;
+}
+
+/** Something the user did waits on a background sync, after which it shows its progress (see sync.ts). */
+export const SYNC_PROGRESS_DELAY_MS = 300;
+
+/**
+ * Whether the user waits on a background sync: something they did awaits it
+ * (an answer, a queued sync), or requests are queued behind it and the user
+ * has pressed or typed since it started. Requests the app makes on its own
+ * (a status check, a backup) do not count.
+ */
+export function userWaitsOnSync(options: {
+    waiters: number;
+    busyRequests: number;
+    inputAt: number;
+    syncStartedAt: number;
+    hidden: boolean;
+}): boolean {
+    if (options.hidden) {
+        return false;
+    }
+    // the sync itself is one request
+    return options.waiters > 0 || (options.busyRequests > 1 && options.inputAt > options.syncStartedAt);
 }
 
 /** Minutes from the preference, kept between MIN_AUTO_SYNC_MINUTES and 999, or 0 when off. */

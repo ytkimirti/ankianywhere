@@ -20,6 +20,7 @@ import type { KeyLike } from "./keys";
 import { mediaArrived, mediaProfile } from "./media";
 import { lookForUpdate } from "./pwa";
 import { reduceMotion } from "./settings";
+import { noteUserInput } from "./syncwait";
 import { nightMode } from "./theme";
 
 /** The most a ranged media answer to a card frame holds, read into memory at once. */
@@ -282,6 +283,7 @@ export class CardFrame {
                 // card scripts can post these too, so only take keys the user
                 // is pressing in this frame
                 if (document.activeElement === this.iframe && navigator.userActivation?.isActive !== false) {
+                    noteUserInput();
                     this.owner.onKey?.(message.event);
                 }
                 break;

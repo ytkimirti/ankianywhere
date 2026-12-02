@@ -31,6 +31,7 @@ import { BackendError } from "../engine/client";
 import { hooks } from "../plugins/hooks";
 import {
     AUTO_SYNC_HIDDEN_RETRY_MS,
+    autoSyncBackoffMs,
     AUTO_SYNC_QUIET_MS,
     AUTO_SYNC_RETRY_MS,
     AUTO_SYNC_STALE_MS,
@@ -41,6 +42,8 @@ import {
     type AutoSyncTrigger,
     autoSyncWanted,
     DEFAULT_AUTO_SYNC_MINUTES,
+    SYNC_PROGRESS_DELAY_MS,
+    userWaitsOnSync,
     WAIT_FOR_USER,
 } from "./autosync";
 import { getEngine } from "./backend";
@@ -54,6 +57,7 @@ import { backupBeforeChange, backupNow, currentProfile, forceMediaResync, getPro
 import { requestPersistentStorage, storagePersisted } from "./pwa";
 import { progressState, withProgress } from "./progress";
 import { reviewer, reviewerState } from "./reviewer";
+import { lastUserInputAt, syncWaiters, waitOnSyncFor, watchUserInput } from "./syncwait";
 import { closeAllWindows, windows } from "./windows";
 
 /** The toolbar's sync button state. */
@@ -256,8 +260,8 @@ export async function syncCollectionAndMedia(options: { background?: boolean } =
         }
         queuedSync ??= (async () => {
             while (runningSync) {
-                const running = runningSync;
-                await withProgress(() => running, { label: tr.syncChecking(), title: tr.syncChecking(), delay: 0 });
+                // a background one shows its progress, with Cancel, while this waits
+                await waitOnSyncFor(runningSync);
             }
             queuedSync = null;
             await startSync(false);
@@ -288,20 +292,26 @@ async function startSync(background: boolean): Promise<void> {
  * The engine answers one request at a time, so what the user does during a
  * background sync waits for it; once something has waited a moment, the sync
  * shows its progress, which can cancel it, rather than the app seeming stuck.
+ * Returns a function that stops watching.
  */
-async function showProgressIfWaitedOn<T>(promise: Promise<T>): Promise<T> {
+function showProgressIfWaitedOn(startedAt: number, finished: Promise<void>): () => void {
     let waitingSince: number | null = null;
     const timer = setInterval(() => {
-        // the sync itself is one request
-        if (getEngine().busyRequests() <= 1) {
+        const waiting = userWaitsOnSync({
+            waiters: syncWaiters(),
+            busyRequests: getEngine().busyRequests(),
+            inputAt: lastUserInputAt(),
+            syncStartedAt: startedAt,
+            hidden: document.visibilityState === "hidden",
+        });
+        if (!waiting) {
             waitingSince = null;
             return;
         }
         waitingSince ??= Date.now();
-        if (Date.now() - waitingSince >= 300) {
+        if (Date.now() - waitingSince >= SYNC_PROGRESS_DELAY_MS) {
             clearInterval(timer);
-            // its errors are the sync's, handled there
-            void withProgress(() => promise.then(() => undefined, () => undefined), {
+            void withProgress(() => finished, {
                 label: tr.syncChecking(),
                 title: tr.syncChecking(),
                 cancellable: true,
@@ -309,17 +319,21 @@ async function showProgressIfWaitedOn<T>(promise: Promise<T>): Promise<T> {
             });
         }
     }, 100);
-    try {
-        return await promise;
-    } finally {
-        clearInterval(timer);
-    }
+    return () => clearInterval(timer);
 }
 
 async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<void> {
     syncing = true;
     syncState.update((s) => ({ ...s, syncing: true }));
     hooks.syncWillStart.run();
+    if (!background) {
+        // the user asked: syncing on its own starts afresh too
+        backgroundFailures = 0;
+        backoffUntil = 0;
+    }
+    let finish: (() => void) | null = null;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const stopWatching = background ? showProgressIfWaitedOn(Date.now(), finished) : null;
     const reviewing = get(mainState) === "review";
     const cardBefore = reviewing ? await reviewer.beforeSync() : null;
     try {
@@ -332,8 +346,11 @@ async function syncCollectionRun(auth: SyncAuth, background: boolean): Promise<v
         // the sync dropped the undo steps and study queue
         void updateUndoActions();
         if (reviewing) {
-            void reviewer.afterSync(cardBefore);
+            // answers wait for this too
+            await reviewer.afterSync(cardBefore);
         }
+        stopWatching?.();
+        (finish as (() => void) | null)?.();
         void updateSyncStatus();
         // the browser is likelier to agree once the site is used
         if (!get(storagePersisted)) {
@@ -350,7 +367,7 @@ async function syncCollectionInner(auth: SyncAuth, background: boolean): Promise
     try {
         const request = () => syncCollection({ auth, syncMedia: withMedia }, { alertOnError: false });
         out = background
-            ? await showProgressIfWaitedOn(request())
+            ? await request()
             : await withProgress(request, {
                 label: tr.syncChecking(),
                 title: tr.syncChecking(),
@@ -420,6 +437,10 @@ async function handleBackgroundSyncError(err: unknown): Promise<void> {
         await handleSyncError(err);
         return;
     }
+    // a network that fails or hangs would otherwise hold the app again and again
+    backgroundFailures++;
+    backoffUntil = Date.now() + autoSyncBackoffMs(backgroundFailures);
+    deferred = null;
     logSync(`Syncing on its own failed: ${errorMessage(err)}`);
 }
 
@@ -807,6 +828,9 @@ let hiddenAt: number | null = null;
 let offlineAt: number | null = null;
 /** Fetch other devices' changes at the next chance (back after a while away). */
 let wantPull = false;
+/** Background syncs that failed in a row, and when the next may run. */
+let backgroundFailures = 0;
+let backoffUntil = 0;
 /** A sync had to wait for the user; "hidden" when hiding started it, so it runs without waiting for changes to rest. */
 let deferred: "hidden" | "changes" | null = null;
 let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
@@ -816,6 +840,8 @@ let statusTimer: ReturnType<typeof setTimeout> | null = null;
 let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
 
 function noteSynced(): void {
+    backgroundFailures = 0;
+    backoffUntil = 0;
     fullSyncPending = false;
     localChanges = false;
     wantPull = false;
@@ -852,6 +878,8 @@ export function stopAutoSyncTimer(): void {
     }
     localChanges = wantPull = fullSyncPending = false;
     deferred = null;
+    backgroundFailures = 0;
+    backoffUntil = 0;
 }
 
 function blockedBy() {
@@ -879,6 +907,13 @@ function blockedBy() {
  */
 export async function autoSync(trigger: AutoSyncTrigger, options: { away?: boolean } = {}): Promise<void> {
     const pull = wantPull || !!options.away;
+    if (Date.now() < backoffUntil) {
+        // after failures; a manual sync, a success or coming back online ends the wait
+        if (pull) {
+            wantPull = true;
+        }
+        return;
+    }
     // hidden mid-answer, the answer is a change yet to be made: try again once it is
     if ((trigger === "hidden" || trigger === "hiddenRetry") && mustWait(trigger, pull)) {
         return;
@@ -889,7 +924,7 @@ export async function autoSync(trigger: AutoSyncTrigger, options: { away?: boole
     const due = () =>
         autoSyncDue({
             trigger,
-            pull,
+            hidden: document.visibilityState === "hidden",
             localChanges,
             now: Date.now(),
             lastChangeAt,
@@ -941,7 +976,8 @@ function mustWait(trigger: AutoSyncTrigger, pull: boolean): boolean {
         wantPull = true;
     }
     if (WAIT_FOR_USER.has(block)) {
-        deferred = trigger === "hidden" || trigger === "hiddenRetry" ? "hidden" : (deferred ?? "changes");
+        const leaving = (trigger === "hidden" || trigger === "hiddenRetry") && document.visibilityState === "hidden";
+        deferred = leaving ? "hidden" : (deferred ?? "changes");
     }
     return true;
 }
@@ -992,6 +1028,7 @@ export async function maybeAutoSync(): Promise<void> {
  * both when it closes.
  */
 export function watchForChanges(): void {
+    watchUserInput();
     onOpChanges((changes) => {
         if (changes.mtime) {
             const now = Date.now();
@@ -1032,6 +1069,10 @@ export function watchForChanges(): void {
         } else {
             const away = hiddenAt !== null && Date.now() - hiddenAt >= AUTO_SYNC_STALE_MS;
             hiddenAt = null;
+            if (deferred === "hidden") {
+                // the user is back, so their changes rest first like any others
+                deferred = "changes";
+            }
             void autoSync("visible", { away });
         }
     });
@@ -1039,6 +1080,8 @@ export function watchForChanges(): void {
     window.addEventListener("pagehide", () => void autoSync("hidden"));
     window.addEventListener("offline", () => (offlineAt ??= Date.now()));
     window.addEventListener("online", () => {
+        backgroundFailures = 0;
+        backoffUntil = 0;
         const away = offlineAt !== null && Date.now() - offlineAt >= AUTO_SYNC_STALE_MS;
         offlineAt = null;
         void autoSync("online", { away });

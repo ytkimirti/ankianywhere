@@ -72,6 +72,7 @@ import { getProfileConfig } from "./profiles";
 import { runOp } from "./run";
 import { mainWindowBlocked, type Shortcut } from "./shortcuts";
 import { avPlayer } from "./sound";
+import { waitOnSyncFor } from "./syncwait";
 import { windows } from "./windows";
 
 const AV_REF_RE = /\[anki:(play:(.):(\d+))\]/g;
@@ -729,7 +730,8 @@ class Reviewer {
         this.state = "transition";
         this.clearAutoAdvanceTimers();
         if (this.syncDone) {
-            await this.syncDone;
+            // shows the sync's progress, with Cancel, if it takes a moment
+            await waitOnSyncFor(this.syncDone);
             if (this.refreshNeeded || get(mainState) !== "review") {
                 // the sync changed the card, or it is no longer next: show what is
                 this.state = "answer";

@@ -7,11 +7,13 @@ import { describe, expect, test } from "bun:test";
 
 import {
     AUTO_SYNC_QUIET_MS,
+    autoSyncBackoffMs,
     autoSyncBlock,
     autoSyncDue,
     autoSyncMinutesFrom,
     autoSyncWanted,
     DEFAULT_AUTO_SYNC_MINUTES,
+    userWaitsOnSync,
     WAIT_FOR_USER,
 } from "../src/lib/app/autosync";
 
@@ -66,10 +68,11 @@ describe("autoSyncBlock", () => {
     });
 
     test("only what the user is doing is waited out", () => {
-        for (const block of ["syncing", "busy", "reviewing", "screen"]) {
+        for (const block of ["busy", "reviewing", "screen"]) {
             expect(WAIT_FOR_USER.has(block)).toBe(true);
         }
-        for (const block of ["off", "loggedOut", "offline", "fullSync"]) {
+        // a sync running covers the changes made before it; later ones set their own timer
+        for (const block of ["off", "loggedOut", "offline", "fullSync", "syncing"]) {
             expect(WAIT_FOR_USER.has(block)).toBe(false);
         }
     });
@@ -90,7 +93,7 @@ describe("autoSyncDue", () => {
     const due = (over = {}) =>
         autoSyncDue({
             trigger: "idle",
-            pull: false,
+            hidden: false,
             localChanges: true,
             now: 100 * MIN,
             lastChangeAt: 100 * MIN,
@@ -115,15 +118,54 @@ describe("autoSyncDue", () => {
         expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 90 * MIN, maxWaitMs: 10 * MIN })).toBe(true);
     });
 
-    test("leaving the page, or coming back after a while, syncs at once", () => {
-        expect(due({ trigger: "hidden" })).toBe(true);
-        expect(due({ trigger: "hiddenRetry" })).toBe(true);
-        expect(due({ trigger: "visible", pull: true })).toBe(true);
-        expect(due({ trigger: "online", pull: true })).toBe(true);
+    test("leaving the page syncs at once, but only while it is hidden", () => {
+        expect(due({ trigger: "hidden", hidden: true })).toBe(true);
+        expect(due({ trigger: "hiddenRetry", hidden: true })).toBe(true);
+        // a hide sync that waited until the user was back: their changes rest first
+        expect(due({ trigger: "hidden", hidden: false })).toBe(false);
+        expect(due({ trigger: "hiddenRetry", hidden: false })).toBe(false);
+        expect(due({ trigger: "idle", hidden: true })).toBe(false);
+    });
+
+    test("coming back after a while leaves fresh changes to rest too", () => {
+        expect(due({ trigger: "visible" })).toBe(false);
+        expect(due({ trigger: "online" })).toBe(false);
+        expect(due({ trigger: "visible", localChanges: false })).toBe(true);
+        expect(due({ trigger: "visible", lastChangeAt: 95 * MIN, firstChangeAt: 95 * MIN })).toBe(true);
     });
 
     test("without changes here there is nothing to undo", () => {
         expect(due({ localChanges: false })).toBe(true);
+    });
+});
+
+describe("autoSyncBackoffMs", () => {
+    test("waits longer after each failure, up to 15 minutes", () => {
+        const min = (failures) => autoSyncBackoffMs(failures) / 60_000;
+        expect(min(0)).toBe(0);
+        expect([1, 2, 3, 4, 5, 6, 20].map(min)).toEqual([1, 2, 5, 10, 15, 15, 15]);
+    });
+});
+
+describe("userWaitsOnSync", () => {
+    const waits = (over = {}) =>
+        userWaitsOnSync({ waiters: 0, busyRequests: 1, inputAt: 0, syncStartedAt: 1000, hidden: false, ...over });
+
+    test("something the user did awaits the sync", () => {
+        expect(waits({ waiters: 1 })).toBe(true);
+        expect(waits()).toBe(false);
+    });
+
+    test("requests queued behind it count only after the user pressed something", () => {
+        expect(waits({ busyRequests: 2, inputAt: 2000 })).toBe(true);
+        // a status check or backup the app started on its own
+        expect(waits({ busyRequests: 2, inputAt: 500 })).toBe(false);
+        expect(waits({ busyRequests: 1, inputAt: 2000 })).toBe(false);
+    });
+
+    test("nobody waits on a hidden page", () => {
+        expect(waits({ waiters: 1, hidden: true })).toBe(false);
+        expect(waits({ busyRequests: 3, inputAt: 2000, hidden: true })).toBe(false);
     });
 });
 
