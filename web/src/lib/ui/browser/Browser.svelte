@@ -135,13 +135,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     });
     onDestroy(() => tabBarHidden.set(false));
 
+    // on touch, more than one selected row (Select All in the ⋯ menu, Select
+    // Notes, Shift and the arrows on a tablet's keyboard) shows as the selection mode
+    $effect(() => {
+        if (touch && !selecting && model.selected.size > 1) {
+            untrack(() => (selecting = true));
+        }
+    });
+
     function startSelecting(id?: bigint): void {
         if (!selecting) {
             selecting = true;
             if (id !== undefined) {
                 model.select(id);
-            } else {
-                model.clearSelection();
             }
         } else if (id !== undefined) {
             model.select(id, "toggle");
@@ -656,11 +662,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 action: () => model.sortColumn !== column.key && void model.setSort(column.key),
             }))
             .sort((a, b) => a.label.localeCompare(b.label));
+        // Toggle Cards/Notes and Toggle Sidebar are in the Edit section, as on desktop
         const view: MenuEntry[] = [
-            {
-                label: tr.browsingToggleShowingCardsNotes(),
-                action: () => void ctx.toggleMode(),
-            },
             { label: "Sort By", submenu: sortable },
             { label: "Reverse Sort Order", action: () => void model.setSort(model.sortColumn) },
             { label: "Columns", submenu: columnItems() },
@@ -676,7 +679,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         action: () => void model.moveColumn(column.key, 0),
                     })),
             },
-            { label: trq.qtAccelToggleSidebar().replace(/&/g, ""), action: ctx.toggleSidebar },
         ];
         if (!selecting) {
             view.unshift({ label: tr.actionsSelect(), action: () => startSelecting() });
@@ -1569,7 +1571,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: max(0.25rem, env(safe-area-inset-top)) 0.25rem 0 1rem;
+        // below the browser's header, which took the top safe area
+        padding: 0.25rem 0.25rem 0 1rem;
         background: var(--canvas-elevated);
         h3 {
             margin: 0;

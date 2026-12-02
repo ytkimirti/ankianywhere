@@ -73,11 +73,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         };
     });
 
-    // keep the current row in view (previous and next in the editor move it);
-    // not while selecting, where taps and Select All move it and the list should stay put
-    $effect(() => {
+    function scrollToCurrent(): void {
         const index = model.indexOf(model.current);
-        if (index < 0 || !viewport || selecting) {
+        if (index < 0 || !viewport) {
             return;
         }
         const top = index * ROW_HEIGHT;
@@ -85,6 +83,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             viewport.scrollTop = top;
         } else if (top + ROW_HEIGHT > viewport.scrollTop + viewport.clientHeight) {
             viewport.scrollTop = top + ROW_HEIGHT - viewport.clientHeight;
+        }
+    }
+
+    // keep the current row in view (previous and next in the editor move it);
+    // not while selecting, where taps and Select All move it and the list
+    // should stay put (the keyboard scrolls itself, below)
+    $effect(() => {
+        void model.current;
+        if (!selecting) {
+            scrollToCurrent();
         }
     });
 
@@ -124,6 +132,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (delta !== undefined) {
             event.preventDefault();
             model.move(delta, event.shiftKey);
+            scrollToCurrent();
         } else if ((event.key === "Enter" || event.key === " ") && model.current !== null) {
             event.preventDefault();
             onTap(model.current);
