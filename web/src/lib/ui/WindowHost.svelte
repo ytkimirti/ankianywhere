@@ -251,4 +251,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             animation: none !important;
         }
     }
+    // Anki's own Reduce motion preference
+    :global(body.reduce-motion) .app-window {
+        animation: none !important;
+    }
 </style>

@@ -79,6 +79,26 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         };
     });
 
+    // what opened the menu may go with a resize, as the phone's tab bar does on
+    // a wider screen: the menu closes rather than float beside nothing
+    $effect(() => {
+        const anchor = menu?.anchor;
+        if (!anchor) {
+            return;
+        }
+        void $layout;
+        const check = () => {
+            void tick().then(() => {
+                if (!anchor.isConnected && $openMenus[0]?.anchor === anchor) {
+                    closeMenus();
+                }
+            });
+        };
+        check();
+        addEventListener("resize", check);
+        return () => removeEventListener("resize", check);
+    });
+
     /** Touch screens: the first item takes focus, so Enter runs it rather than closing the sheet. */
     function focusFirstItem(): void {
         rootEl?.querySelector<HTMLElement>(".sheet-item:not(:disabled)")?.focus();
@@ -617,6 +637,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     @media (prefers-reduced-motion: reduce) {
+        .sheet-layer.phone,
+        .sheet.phone {
+            animation: none;
+        }
+    }
+    // Anki's own Reduce motion preference
+    :global(body.reduce-motion) {
         .sheet-layer.phone,
         .sheet.phone {
             animation: none;
