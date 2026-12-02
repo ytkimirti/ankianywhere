@@ -30,6 +30,8 @@ export interface OpenMenu extends MenuOptions {
     items: MenuEntry[];
     x: number;
     y: number;
+    /** The top of the element the menu opened below, if any. */
+    anchorTop?: number;
 }
 
 export const openMenus = writable<OpenMenu[]>([]);
@@ -47,14 +49,16 @@ export function popupMenu(
 ): void {
     let x: number;
     let y: number;
+    let anchorTop: number | undefined;
     if (at instanceof Element) {
         const rect = at.getBoundingClientRect();
         x = rect.left;
         y = rect.bottom;
+        anchorTop = rect.top;
     } else {
         ({ x, y } = at);
     }
-    openMenus.set([{ id: nextId++, items, x, y, ...options }]);
+    openMenus.set([{ id: nextId++, items, x, y, anchorTop, ...options }]);
 }
 
 export function closeMenus(): void {

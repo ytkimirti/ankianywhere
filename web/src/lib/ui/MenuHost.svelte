@@ -23,13 +23,53 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let stack = $state<{ title: string; items: MenuEntry[] }[]>([]);
     const shown = $derived(stack.at(-1));
 
+    /** Tablets: the popover's height, so it stays below (or above) what opened it. */
+    let maxHeight = $state<number | null>(null);
+
+    /** Places a tablet's popover beside what opened it: below, or above if more room is there. */
+    function placeTablet(): void {
+        if (!rootEl || !menu) {
+            return;
+        }
+        const top = visualViewport?.offsetTop ?? 0;
+        const bottom = top + (visualViewport?.height ?? innerHeight);
+        // the sheet's natural height: its body scrolls once the sheet is capped
+        const body = rootEl.querySelector<HTMLElement>(".sheet-body");
+        const height = rootEl.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
+        const anchorTop = menu.anchorTop ?? menu.y;
+        const below = bottom - menu.y - 8;
+        const above = anchorTop - top - 8;
+        const rect = rootEl.getBoundingClientRect();
+        const x = Math.max(4, Math.min(menu.x, innerWidth - rect.width - 4));
+        if (height <= below || below >= above) {
+            maxHeight = below;
+            pos = { x, y: menu.y + 4 };
+        } else {
+            maxHeight = above;
+            pos = { x, y: anchorTop - Math.min(height, above) - 4 };
+        }
+    }
+
+    /** Touch screens: the first item takes focus, so Enter runs it rather than closing the sheet. */
+    function focusFirstItem(): void {
+        rootEl?.querySelector<HTMLElement>(".sheet-item:not(:disabled)")?.focus();
+    }
+
     $effect(() => {
         if (menu) {
             path = [];
             stack = [];
+            maxHeight = null;
             pos = { x: menu.x, y: menu.y };
             void tick().then(() => {
                 if (!rootEl) {
+                    return;
+                }
+                if (touch) {
+                    if ($layout === "tablet") {
+                        placeTablet();
+                    }
+                    focusFirstItem();
                     return;
                 }
                 const rect = rootEl.getBoundingClientRect();
@@ -45,13 +85,23 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     });
 
+    /** Opens a submenu in place, or goes back from one, and keeps the popover by what opened it. */
+    function setStack(next: { title: string; items: MenuEntry[] }[]): void {
+        stack = next;
+        void tick().then(() => {
+            if ($layout === "tablet") {
+                placeTablet();
+            }
+            focusFirstItem();
+        });
+    }
+
     function activate(item: MenuItem, level: number, event: MouseEvent | KeyboardEvent): void {
         if (item.disabled) {
             return;
         }
         if (item.submenu && touch) {
-            stack = [...stack, { title: item.label, items: item.submenu }];
-            void tick().then(() => rootEl?.querySelector<HTMLElement>(".sheet-item:not(:disabled)")?.focus());
+            setStack([...stack, { title: item.label, items: item.submenu }]);
             return;
         }
         if (item.submenu) {
@@ -75,7 +125,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             event.preventDefault();
             event.stopPropagation();
             if (stack.length) {
-                stack = stack.slice(0, -1);
+                setStack(stack.slice(0, -1));
             } else if (path.length) {
                 path = path.slice(0, -1);
             } else {
@@ -171,15 +221,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             bind:this={rootEl}
             style:left={$layout === "tablet" ? `${pos.x}px` : undefined}
             style:top={$layout === "tablet" ? `${pos.y}px` : undefined}
+            style:max-height={$layout === "tablet" && maxHeight !== null ? `${maxHeight}px` : undefined}
         >
             {#if shown || menu.title || $layout === "phone"}
-                <header class="sheet-header">
+                <!-- without a title, a phone's sheet has a grabber and its close button -->
+                <header class="sheet-header" class:bare={!shown && !menu.title}>
                     {#if shown}
                         <button
                             type="button"
                             class="sheet-icon back"
                             aria-label="Back"
-                            onclick={() => (stack = stack.slice(0, -1))}
+                            onclick={() => setStack(stack.slice(0, -1))}
                         >
                             ‹
                         </button>
@@ -198,7 +250,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             {/if}
             <div class="sheet-body">
                 {#if shown}
-                    {@render rows(shown.items, 1)}
+                    <div class="sheet-group">{@render rows(shown.items, 1)}</div>
                 {:else if menu.sections}
                     {#each menu.items as item, i (i)}
                         {#if item?.submenu}
@@ -363,6 +415,27 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         border-bottom: 1px solid var(--border-subtle);
     }
 
+    .sheet-header.bare {
+        min-height: 44px;
+        justify-content: flex-end;
+        border-bottom: none;
+        position: relative;
+        &::before {
+            content: "";
+            position: absolute;
+            top: 8px;
+            left: 50%;
+            width: 36px;
+            height: 5px;
+            margin-left: -18px;
+            border-radius: 3px;
+            background: var(--border);
+        }
+        .sheet-title {
+            display: none;
+        }
+    }
+
     .sheet-title {
         flex: 1;
         min-width: 0;
@@ -442,6 +515,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         display: flex;
         align-items: center;
         gap: 0.5rem;
+        width: 100%;
         min-height: 48px;
         padding: 0 0.75rem 0 1rem;
         box-sizing: border-box;

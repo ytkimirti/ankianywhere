@@ -141,7 +141,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     .back:active,
     .icon-button,
     .icon-button:hover,
-    .icon-button:active {
+    .icon-button:active,
+    .icon-button:disabled {
         all: unset;
         display: inline-flex;
         align-items: center;

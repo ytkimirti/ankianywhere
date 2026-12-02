@@ -550,7 +550,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const button = event.currentTarget as Element;
         const sections = await browserMenus(ctx);
         const items: MenuItem[] = sections.map((section) => ({ label: section.title, submenu: section.items }));
-        popupMenu(items, button);
+        // touch screens show each menu as a section of one sheet
+        popupMenu(items, button, { sections: true, title: trq.qtMiscBrowse() });
     }
 
     async function showRowMenu(event: MouseEvent): Promise<void> {
@@ -977,7 +978,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             font-size: 1.05rem;
         }
         .status {
-            padding: 0.4rem 0.75rem calc(0.4rem + env(safe-area-inset-bottom));
+            padding: 0.4rem 0.75rem;
         }
     }
 

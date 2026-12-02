@@ -56,7 +56,7 @@ function appCss(config: Config, background: string | null, gear: string | null):
 .app::before { ${imageRule(background, config, config.opacityMain, "absolute")} }
 .deck-browser, .overview, .main { background: transparent; }`;
         if (config.toolbarImage) {
-            css += `.toolbar, .bottom-bar, .reviewer-bar { background: transparent !important; }`;
+            css += `.toolbar, .bottom-bar, .reviewer-bar, .mobile-header, .tab-bar { background: transparent !important; }`;
         }
         if (!config.reviewerImage) {
             css += `.app:has(.reviewer)::before { display: none; }`;
