@@ -30,7 +30,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let now = $state(Date.now());
 
     async function showContextMenu(): Promise<void> {
-        popupMenu(await reviewer.contextMenu(), moreButton);
+        popupMenu(await reviewer.contextMenu(), moreButton, { title: tr.studyingMore() });
     }
 
     onMount(() => {
@@ -240,6 +240,52 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         .reviewer-bar {
             grid-template-columns: 1fr auto;
+        }
+    }
+    /* phones: Show Answer and the answer buttons fill the bar, with their
+       counts and times inside them; Edit, Flag and Undo are in the header */
+    :global(:where([data-layout="phone"])) {
+        .reviewer-bar {
+            grid-template-columns: 1fr auto;
+            align-items: stretch;
+            gap: 6px;
+            min-height: 0;
+            padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+                max(8px, env(safe-area-inset-left));
+        }
+        .side.start,
+        .side.end .stattxt {
+            display: none;
+        }
+        .side.end {
+            display: flex;
+            align-items: stretch;
+            gap: 6px;
+        }
+        .middle {
+            flex-wrap: nowrap;
+            align-items: stretch;
+            gap: 6px;
+        }
+        .side.end > button {
+            min-width: 0;
+            padding-inline: 12px;
+        }
+        .stattxt {
+            position: static;
+            display: block;
+            transform: none;
+            margin-bottom: 1px;
+            font-size: 0.75rem;
+            opacity: 0.8;
+        }
+    }
+
+    /* tablets: desktop's bar, with buttons a finger can hit */
+    :global(:where([data-layout="tablet"])) {
+        .reviewer-bar {
+            padding: 22px max(4px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+                max(4px, env(safe-area-inset-left));
         }
     }
 </style>

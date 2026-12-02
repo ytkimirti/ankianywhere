@@ -5,6 +5,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import { tick } from "svelte";
 
+    import * as tr from "@generated/ftl";
+
+    import { layout } from "$web/app/layout";
     import { closeMenus, openMenus, type MenuEntry, type MenuItem } from "$web/app/menus";
     import { shortcutLabel } from "$web/app/shortcuts";
 
@@ -14,10 +17,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let pos = $state({ x: 0, y: 0 });
 
     const menu = $derived($openMenus[0]);
+    // touch screens: a sheet (phones) or a large popover (tablets), whose
+    // submenus open in place with a way back, rather than beside it on hover
+    const touch = $derived($layout !== "desktop");
+    let stack = $state<{ title: string; items: MenuEntry[] }[]>([]);
+    const shown = $derived(stack.at(-1));
 
     $effect(() => {
         if (menu) {
             path = [];
+            stack = [];
             pos = { x: menu.x, y: menu.y };
             void tick().then(() => {
                 if (!rootEl) {
@@ -40,6 +49,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (item.disabled) {
             return;
         }
+        if (item.submenu && touch) {
+            stack = [...stack, { title: item.label, items: item.submenu }];
+            void tick().then(() => rootEl?.querySelector<HTMLElement>(".sheet-item:not(:disabled)")?.focus());
+            return;
+        }
         if (item.submenu) {
             const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
             path = [...path.slice(0, level), {
@@ -60,7 +74,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            if (path.length) {
+            if (stack.length) {
+                stack = stack.slice(0, -1);
+            } else if (path.length) {
                 path = path.slice(0, -1);
             } else {
                 closeMenus();
@@ -69,7 +85,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            const container = (document.activeElement as HTMLElement)?.closest(".menu") ?? rootEl;
+            const container = (document.activeElement as HTMLElement)?.closest(".menu, .sheet") ?? rootEl;
             const buttons = [...(container?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
             const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
             const next = buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length];
@@ -111,7 +127,96 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     {/each}
 {/snippet}
 
-{#if menu}
+{#snippet rows(items: MenuEntry[], level: number)}
+    {#each items as item, i (i)}
+        {#if item === null}
+            <div class="sheet-separator" role="separator"></div>
+        {:else}
+            <button
+                type="button"
+                class="sheet-item"
+                role="menuitem"
+                disabled={item.disabled}
+                aria-haspopup={item.submenu ? "menu" : undefined}
+                onclick={(e) => activate(item, level, e)}
+            >
+                <span class="label">{item.label}</span>
+                {#if item.checked}
+                    <span class="sheet-check" aria-label="✓">✓</span>
+                {/if}
+                {#if item.submenu}
+                    <span class="chevron" aria-hidden="true">›</span>
+                {:else if item.shortcut && $layout === "tablet"}
+                    <span class="shortcut">{shortcutLabel(item.shortcut)}</span>
+                {/if}
+            </button>
+        {/if}
+    {/each}
+{/snippet}
+
+{#if menu && touch}
+    <div
+        class="sheet-layer {$layout}"
+        role="presentation"
+        onclick={(e) => e.target === e.currentTarget && closeMenus()}
+        oncontextmenu={(e) => {
+            e.preventDefault();
+            closeMenus();
+        }}
+    >
+        <div
+            class="sheet {$layout}"
+            role="menu"
+            aria-label={shown?.title ?? menu.title}
+            bind:this={rootEl}
+            style:left={$layout === "tablet" ? `${pos.x}px` : undefined}
+            style:top={$layout === "tablet" ? `${pos.y}px` : undefined}
+        >
+            {#if shown || menu.title || $layout === "phone"}
+                <header class="sheet-header">
+                    {#if shown}
+                        <button
+                            type="button"
+                            class="sheet-icon back"
+                            aria-label="Back"
+                            onclick={() => (stack = stack.slice(0, -1))}
+                        >
+                            ‹
+                        </button>
+                    {/if}
+                    <span class="sheet-title">{shown?.title ?? menu.title ?? ""}</span>
+                    <button
+                        type="button"
+                        class="sheet-icon"
+                        aria-label={tr.actionsClose()}
+                        data-sheet-close
+                        onclick={closeMenus}
+                    >
+                        ✕
+                    </button>
+                </header>
+            {/if}
+            <div class="sheet-body">
+                {#if shown}
+                    {@render rows(shown.items, 1)}
+                {:else if menu.sections}
+                    {#each menu.items as item, i (i)}
+                        {#if item?.submenu}
+                            <section class="sheet-section">
+                                <h3 class="sheet-section-title">{item.label}</h3>
+                                <div class="sheet-group">{@render rows(item.submenu, 1)}</div>
+                            </section>
+                        {:else if item}
+                            <div class="sheet-group">{@render rows([item], 0)}</div>
+                        {/if}
+                    {/each}
+                {:else}
+                    <div class="sheet-group">{@render rows(menu.items, 0)}</div>
+                {/if}
+            </div>
+        </div>
+    </div>
+{:else if menu}
     <div
         class="menu-backdrop"
         role="presentation"
@@ -204,5 +309,214 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         height: 1px;
         background: var(--border-subtle);
         margin: 4px 0;
+    }
+    /* touch screens: phones get a sheet from the bottom, tablets a popover
+       with finger-sized rows */
+    .sheet-layer {
+        position: fixed;
+        inset: var(--app-top, 0px) 0 auto;
+        height: var(--app-height, 100dvh);
+        z-index: 1200;
+        &.phone {
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.35);
+            animation: fade-in 0.15s ease-out;
+        }
+    }
+
+    .sheet {
+        display: flex;
+        flex-direction: column;
+        background: var(--canvas-elevated);
+        color: var(--fg);
+        overflow: hidden;
+        &.phone {
+            width: 100%;
+            max-width: 36rem;
+            max-height: calc(100% - max(1.5rem, env(safe-area-inset-top)));
+            border-radius: 14px 14px 0 0;
+            box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.25);
+            padding-bottom: env(safe-area-inset-bottom);
+            animation: slide-up 0.2s ease-out;
+        }
+        &.tablet {
+            position: fixed;
+            width: 22rem;
+            max-width: calc(100vw - 16px);
+            max-height: calc(var(--app-height, 100vh) - 16px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+        }
+    }
+
+    .sheet-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        min-height: 52px;
+        padding: 0 0.35rem 0 0.5rem;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .sheet-title {
+        flex: 1;
+        min-width: 0;
+        padding-inline-start: 0.5rem;
+        font-weight: 600;
+        font-size: 1.05rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .sheet-icon,
+    .sheet-icon:hover,
+    .sheet-icon:active {
+        all: unset;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        font-size: 1.1rem;
+        color: var(--fg-subtle);
+        cursor: pointer;
+    }
+
+    .sheet-icon.back {
+        font-size: 2rem;
+        line-height: 1;
+        color: var(--fg-link);
+        order: -1;
+    }
+
+    .sheet-icon:active {
+        background: var(--canvas-inset);
+    }
+
+    .sheet-icon:focus-visible,
+    .sheet-item:focus-visible {
+        outline: 2px solid var(--border-focus);
+        outline-offset: -2px;
+    }
+
+    .sheet-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0.4rem 0.6rem 0.75rem;
+    }
+
+    .sheet-section-title {
+        margin: 0.85rem 0.6rem 0.35rem;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--fg-subtle);
+    }
+
+    .sheet-group {
+        display: flex;
+        flex-direction: column;
+        border-radius: 10px;
+        background: var(--canvas);
+        overflow: hidden;
+        .tablet & {
+            background: transparent;
+        }
+    }
+
+    .sheet-item,
+    .sheet-item:hover,
+    .sheet-item:active {
+        all: unset;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 48px;
+        padding: 0 0.75rem 0 1rem;
+        box-sizing: border-box;
+        cursor: pointer;
+        font-size: 1rem;
+        .tablet & {
+            min-height: 44px;
+            border-radius: 8px;
+        }
+    }
+
+    .sheet-item + .sheet-item {
+        box-shadow: inset 0 1px 0 var(--border-subtle);
+    }
+
+    .sheet-item:active:not(:disabled) {
+        background: var(--canvas-inset);
+    }
+
+    @media (hover: hover) {
+        .sheet-item:hover:not(:disabled) {
+            background: var(--canvas-inset);
+        }
+    }
+
+    .sheet-item:disabled {
+        opacity: 0.45;
+        cursor: default;
+    }
+
+    .sheet-check {
+        flex: none;
+        font-weight: 600;
+        color: var(--fg-link);
+    }
+
+    .chevron {
+        font-size: 1.4rem;
+        line-height: 1;
+        color: var(--fg-subtle);
+    }
+
+    .sheet-separator {
+        height: 6px;
+        background: var(--canvas-elevated);
+    }
+
+    // tablets: a popover's plain rows, with a line between groups
+    .sheet.tablet {
+        .sheet-item + .sheet-item {
+            box-shadow: none;
+        }
+        .sheet-separator {
+            height: 1px;
+            margin: 4px 0.75rem;
+            background: var(--border-subtle);
+        }
+    }
+
+    @keyframes slide-up {
+        from {
+            transform: translateY(100%);
+        }
+    }
+
+    @keyframes fade-in {
+        from {
+            opacity: 0;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .sheet-layer.phone,
+        .sheet.phone {
+            animation: none;
+        }
     }
 </style>

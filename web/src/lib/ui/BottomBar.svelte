@@ -40,4 +40,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         background: var(--canvas);
         user-select: none;
     }
+    /* touch screens: rows of finger-sized buttons; on phones the tab bar below
+       keeps clear of the home indicator */
+    :global(:where([data-layout="tablet"])) .bottom-bar {
+        padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+        line-height: normal;
+    }
+
+    :global(:where([data-layout="phone"])) .bottom-bar {
+        padding: 6px 8px;
+        line-height: normal;
+    }
 </style>

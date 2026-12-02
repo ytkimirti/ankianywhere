@@ -83,3 +83,63 @@ button {
         flex: 1;
     }
 }
+
+/* Touch screens (data-layout, from layout.ts). :where() keeps these at the
+   specificity of the rules above, so plugins' selectors still win. */
+:where([data-layout="phone"], [data-layout="tablet"]) {
+    .bottom-bar :where(button):not(.btn) {
+        min-height: 44px;
+        padding: 0 16px;
+        margin: 4px;
+        font-size: 15px;
+        border-radius: 22px;
+    }
+
+    .overview #study {
+        min-height: 52px;
+        padding: 0 2rem;
+        font-size: 17px;
+        border-radius: 14px;
+    }
+
+    .reviewer-bar :where(button):not(.btn) {
+        min-height: 48px;
+        padding: 4px 16px;
+        font-size: 16px;
+        border-radius: 12px;
+    }
+}
+
+:where([data-layout="tablet"]) {
+    .reviewer-bar .show-answer {
+        min-width: 16rem;
+    }
+
+    .reviewer-bar .ease {
+        min-width: 7rem;
+    }
+}
+
+:where([data-layout="phone"]) {
+    .reviewer-bar :where(button):not(.btn) {
+        min-height: 54px;
+        margin: 0;
+    }
+
+    .reviewer-bar .show-answer {
+        flex: 1;
+        margin: 0;
+    }
+
+    .reviewer-bar .ease {
+        flex: 1 1 0;
+        min-width: 0;
+        margin: 0;
+        padding: 4px 2px;
+    }
+
+    .overview #study {
+        width: 100%;
+        margin: 0;
+    }
+}

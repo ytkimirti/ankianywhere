@@ -212,4 +212,29 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         overflow: hidden;
         text-overflow: ellipsis;
     }
+    /* touch screens: rows a finger can hit */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .filter {
+            min-height: 40px;
+            font-size: 16px;
+        }
+        .item {
+            min-height: 44px;
+            padding: 0 0.5rem;
+            &:hover {
+                background: none;
+            }
+            &:active {
+                background: var(--canvas-inset);
+            }
+            &.focused {
+                background: color-mix(in srgb, var(--border-focus) 25%, transparent);
+            }
+        }
+        .twisty {
+            align-self: stretch;
+            width: 32px;
+            font-size: 1rem;
+        }
+    }
 </style>

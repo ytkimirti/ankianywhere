@@ -27,6 +27,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { askUser, errorMessage, getText, showInfo, showWarning, tooltip } from "$web/app/dialogs";
     import { setSearchInBrowserHandler, setWindowCommands } from "$web/app/frontend";
     import { attachFrame } from "$web/app/host";
+    import { layout } from "$web/app/layout";
     import { popupMenu, type MenuEntry, type MenuItem } from "$web/app/menus";
     import {
         blankNote,
@@ -67,7 +68,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let history = $state<string[]>(getProfileConfig<string[]>("searchHistory", []));
     let searchInput: HTMLInputElement | undefined = $state();
     let sidebarItems = $state.raw<SidebarItem[]>([]);
-    let sidebarVisible = $state(matchMedia("(min-width: 900px)").matches);
+    const wide = matchMedia("(min-width: 900px)");
+    let sidebarVisible = $state(wide.matches);
+    /** Touch screens narrower than the split view: the list and the editor are separate screens, the sidebar a drawer. */
+    const touchNarrow = () => $layout !== "desktop" && !wide.matches;
     let sidebar: Sidebar | undefined = $state();
     let editorFrame: HTMLIFrameElement | undefined = $state();
     let editorWindow: (Window & Record<string, any>) | null = null;
@@ -673,7 +677,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         if (initialCardId !== undefined) {
             await model.selectCard(initialCardId);
-        } else if (model.ids.length) {
+        } else if (model.ids.length && !touchNarrow()) {
+            // touch screens with separate list and editor screens start on the list
             model.move("first");
         }
     });
@@ -700,7 +705,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <svelte:window onkeydown={onWindowKey} />
 
-<div class="browser" class:editing class:with-sidebar={sidebarVisible}>
+<div class="browser {$layout}" class:editing class:with-sidebar={sidebarVisible}>
     <header class="toolbar">
         <button type="button" class="icon-button" aria-label="Menu" onclick={(e) => void showMenus(e)}>☰</button>
         <button
@@ -741,12 +746,27 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </header>
 
     <div class="body">
+        {#if sidebarVisible && $layout !== "desktop"}
+            <button
+                type="button"
+                class="drawer-backdrop"
+                aria-label={tr.actionsClose()}
+                tabindex="-1"
+                onclick={() => (sidebarVisible = false)}
+            ></button>
+        {/if}
         {#if sidebarVisible}
             <aside class="side">
                 <Sidebar
                     bind:this={sidebar}
                     items={sidebarItems}
-                    onSearch={(item, mods) => void onSidebarSearch(item, mods)}
+                    onSearch={(item, mods) => {
+                        // the drawer gets out of the way of the results
+                        if (touchNarrow()) {
+                            sidebarVisible = false;
+                        }
+                        void onSidebarSearch(item, mods);
+                    }}
                     onContextMenu={(item, e) => void sidebarMenu(item, e)}
                 />
             </aside>
@@ -913,6 +933,76 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             color: var(--fg-link);
         }
         .browser:not(.editing) .editor {
+            display: none;
+        }
+    }
+    .drawer-backdrop {
+        display: none;
+    }
+
+    /* touch screens: controls a finger can hit; below the split view's width,
+       the sidebar is a drawer over the list that a tap beside it closes */
+    .browser:not(.desktop) {
+        .toolbar {
+            gap: 0.35rem;
+            padding: 0.35rem max(0.5rem, env(safe-area-inset-right)) 0.35rem max(0.35rem, env(safe-area-inset-left));
+        }
+        .icon-button {
+            flex: none;
+            width: 44px;
+            height: 44px;
+            font-size: 1.2rem;
+            &:hover {
+                background: transparent;
+            }
+            &:active,
+            &[aria-pressed="true"] {
+                background: var(--canvas-inset);
+            }
+        }
+        .search,
+        .mode,
+        .toolbar :global(.btn) {
+            min-height: 40px;
+            font-size: 16px;
+        }
+        .mode,
+        .toolbar :global(.btn) {
+            flex: none;
+        }
+        .back {
+            min-height: 44px;
+            margin: 0;
+            padding: 0 0.75rem 0 0.4rem;
+            font-size: 1.05rem;
+        }
+        .status {
+            padding: 0.4rem 0.75rem calc(0.4rem + env(safe-area-inset-bottom));
+        }
+    }
+
+    @media (max-width: 899px) {
+        .browser:not(.desktop) .drawer-backdrop {
+            display: block;
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            border: 0;
+            border-radius: 0;
+            background: rgba(0, 0, 0, 0.3);
+            box-shadow: none;
+        }
+        .browser:not(.desktop) .side {
+            z-index: 3;
+        }
+        .browser:not(.desktop) .editor {
+            z-index: 4;
+        }
+    }
+
+    @media (max-width: 899px) and (max-height: 499px) {
+        // a landscape phone keeps the editor's toolbar and field in view
+        .browser:not(.desktop).editing .toolbar {
             display: none;
         }
     }

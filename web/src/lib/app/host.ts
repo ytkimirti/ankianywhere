@@ -13,6 +13,7 @@ import { get } from "svelte/store";
 
 import { callBackend } from "./backend";
 import { applyThemeClasses } from "./card-messages";
+import { getLayout, layout } from "./layout";
 import { setupEditorPlugins } from "./editor-plugins";
 import { onOpChanges } from "./ops";
 import { reduceMotion } from "./settings";
@@ -70,6 +71,8 @@ export function attachedFrames(): Window[] {
 
 function applyTheme(doc: Document): void {
     applyThemeClasses(doc, get(nightMode), get(reduceMotion));
+    // pages size their controls for touch by it, as the app does (layout.ts)
+    doc.documentElement.dataset.layout = getLayout();
 }
 
 /** Evaluates `fn` in a frame, ignoring frames that are gone or not ready. */
@@ -129,4 +132,5 @@ export function installHost(): void {
     };
     nightMode.subscribe(reapply);
     reduceMotion.subscribe(reapply);
+    layout.subscribe(reapply);
 }

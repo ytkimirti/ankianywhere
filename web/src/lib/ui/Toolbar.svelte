@@ -3,116 +3,24 @@ Copyright: Ankitects Pty Ltd and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
-    // desktop's toolbar.py and the main window's menu bar (forms/main.ui)
+    // desktop's toolbar.py and the main window's menu bar (forms/main.ui);
+    // tablets get it with finger-sized targets, phones MobileHeader and TabBar
     import * as tr from "@generated/ftl";
     import * as trq from "@generated/ftl-qt";
 
     import * as actions from "$web/app/actions";
-    import { switchProfile } from "$web/app/boot";
     import { WEBVIEW_FONT } from "$web/app/card-messages";
-    import { mainState, moveToState, redoAction, undoAction, undoInfo } from "$web/app/main";
-    import { popupMenu, type MenuEntry, type MenuItem } from "$web/app/menus";
+    import { showMainMenu } from "$web/app/mainmenu";
+    import { mainState, moveToState } from "$web/app/main";
     import { currentProfile } from "$web/app/profiles";
-    import { fullScreen, hideTopBar, toggleFullScreen, uiScale, zoomBy } from "$web/app/settings";
+    import { hideTopBar } from "$web/app/settings";
     import { shortcutLabel } from "$web/app/shortcuts";
     import { mediaSyncLog, onSync, syncPanelOpen, syncState } from "$web/app/sync";
-    import { hooks } from "$web/plugins/hooks";
 
     import refreshSvg from "./refresh.svg?raw";
 
-    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-
-    /** Removes Qt's & accelerator markers. */
-    function accel(label: string): string {
-        return label.replace(/&(.)/g, "$1");
-    }
-
-    function mainMenu(): { title: string; items: MenuEntry[] }[] {
-        const undo = $undoInfo;
-        return [
-            {
-                title: accel(trq.qtAccelFile()),
-                items: [
-                    { label: accel(trq.qtAccelSwitchProfile()), shortcut: "Ctrl+Shift+P", action: () => void switchProfile() },
-                    null,
-                    { label: accel(trq.qtAccelImport()), shortcut: "Ctrl+Shift+I", action: () => void actions.onImport() },
-                    { label: accel(trq.qtAccelExport()), shortcut: "Ctrl+E", action: () => void actions.onExport() },
-                    null,
-                    { label: accel(trq.qtAccelCreateBackup()), action: () => void actions.onCreateBackup() },
-                    { label: accel(trq.qtAccelLoadBackup()), action: () => void actions.onOpenBackup() },
-                ],
-            },
-            {
-                title: accel(trq.qtAccelEdit()),
-                items: [
-                    {
-                        label: undo.undoText,
-                        shortcut: "Ctrl+Z",
-                        disabled: !undo.canUndo,
-                        action: () => void undoAction(),
-                    },
-                    {
-                        label: undo.redoText,
-                        shortcut: isMac ? "Ctrl+Shift+Z" : "Ctrl+Y",
-                        disabled: !undo.canRedo,
-                        action: () => void redoAction(),
-                    },
-                ],
-            },
-            {
-                title: accel(trq.qtAccelView()),
-                items: [
-                    {
-                        label: accel(trq.qtAccelFullScreen()),
-                        shortcut: "F11",
-                        checked: $fullScreen,
-                        action: toggleFullScreen,
-                    },
-                    null,
-                    { label: accel(trq.qtAccelZoomIn()), action: () => zoomBy(0.1) },
-                    { label: accel(trq.qtAccelZoomOut()), action: () => zoomBy(-0.1) },
-                    { label: accel(trq.qtAccelResetZoom()), action: () => uiScale.set(1) },
-                ],
-            },
-            {
-                title: accel(trq.qtAccelTools()),
-                items: [
-                    { label: trq.qtMiscStudyDeck(), shortcut: "/", action: () => void actions.onStudyDeck() },
-                    { label: trq.qtMiscCreateFilteredDeck(), shortcut: "F", action: () => void actions.onFilteredDeck() },
-                    null,
-                    { label: accel(trq.qtAccelCheckDatabase()), action: () => void actions.onCheckDB() },
-                    { label: accel(trq.qtAccelCheckMedia()), action: () => void actions.onCheckMedia() },
-                    { label: trq.qtMiscEmptyCards(), action: () => void actions.onEmptyCards() },
-                    null,
-                    { label: trq.qtMiscManageNoteTypes(), shortcut: "Ctrl+Shift+N", action: () => void actions.onNoteTypes() },
-                    { label: trq.qtMiscAddons(), action: () => void actions.onPlugins() },
-                    { label: accel(trq.qtAccelPreferences()), shortcut: "Ctrl+P", action: () => void actions.onPrefs() },
-                ],
-            },
-            {
-                title: accel(trq.qtAccelHelp()),
-                items: [
-                    { label: accel(trq.qtAccelGuide()), shortcut: "F1", action: actions.onDocumentation },
-                    {
-                        label: accel(trq.qtAccelSupportAnki()),
-                        action: () => window.open("https://apps.ankiweb.net/support/", "_blank", "noopener"),
-                    },
-                    {
-                        label: "Report a Problem",
-                        action: () => window.open("https://github.com/ytkimirti/ankianywhere/issues", "_blank", "noopener"),
-                    },
-                    null,
-                    { label: accel(trq.qtAccelAbout()), action: () => void actions.onAbout() },
-                ],
-            },
-        ];
-    }
-
-    function showMainMenu(event: MouseEvent): void {
-        const sections = mainMenu();
-        hooks.mainMenuWillShow.run(sections);
-        const items: MenuItem[] = sections.map((section) => ({ label: section.title, submenu: section.items }));
-        popupMenu(items, event.currentTarget as Element);
+    function onMenu(event: MouseEvent): void {
+        showMainMenu(event.currentTarget as Element, { title: $currentProfile ?? undefined });
     }
 
     const links = $derived([
@@ -125,7 +33,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <!-- desktop flattens the bar while reviewing, unless it hides it then -->
 <header class="toolbar" class:flat={$mainState === "review" && !$hideTopBar} style:font-family={WEBVIEW_FONT}>
-    <button type="button" class="menu-button" aria-label="Menu" title={$currentProfile ?? ""} onclick={showMainMenu}>
+    <button type="button" class="menu-button" aria-label="Menu" title={$currentProfile ?? ""} onclick={onMenu}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
@@ -319,6 +227,48 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         .hitem:first-child,
         .hitem:last-child {
             padding: 5px 0.3rem;
+        }
+    }
+    /* tablets: the same tray, with targets a finger can hit */
+    :global([data-layout="tablet"]) {
+        .toolbar {
+            padding: 0 0.75rem 6px;
+            padding-top: env(safe-area-inset-top);
+        }
+        .menu-button,
+        .spacer {
+            flex-basis: 48px;
+        }
+        .menu-button {
+            height: 48px;
+            :global(svg) {
+                width: 24px;
+                height: 24px;
+            }
+        }
+        .menu-button:hover {
+            background: transparent;
+        }
+        .menu-button:active {
+            background: var(--canvas-inset);
+        }
+        .hitem {
+            min-height: 48px;
+            padding: 0 22px;
+            font-size: 1.05rem;
+        }
+        .hitem:first-child {
+            padding-left: 28px;
+        }
+        .hitem:last-child {
+            padding-right: 28px;
+        }
+        .hitem[aria-current="page"] {
+            color: var(--fg-link);
+        }
+        // a tap leaves :hover behind on iPads
+        .hitem:hover:not(:focus-visible) {
+            border-color: transparent;
         }
     }
 </style>
