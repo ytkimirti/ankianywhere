@@ -946,4 +946,23 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             display: none;
         }
     }
+
+    /* touch screens: tabs a finger can hit; the template and preview shrink
+       to share a phone's height, so the search box below stays in view */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .tabs button {
+            min-height: 40px;
+        }
+        .editor,
+        iframe {
+            min-height: 6rem;
+        }
+        .editor-footer input {
+            max-width: none;
+            flex: 1;
+        }
+        .preview-bar label {
+            min-height: 40px;
+        }
+    }
 </style>

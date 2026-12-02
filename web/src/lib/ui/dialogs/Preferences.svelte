@@ -215,7 +215,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <div class="prefs">
     <nav class="tabs" role="tablist">
         {#each tabs as [id, label] (id)}
-            <button type="button" role="tab" aria-selected={tab === id} class:active={tab === id} onclick={() => (tab = id)}>
+            <button type="button" role="tab" aria-selected={tab === id} class:active={tab === id} onclick={(e) => {
+                tab = id;
+                // touch screens scroll the tabs sideways: bring the chosen one fully into view
+                (e.currentTarget as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+            }}>
                 {label}
             </button>
         {/each}
@@ -638,10 +642,23 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             flex-wrap: nowrap;
             overflow-x: auto;
             scrollbar-width: none;
+            gap: 0.4rem;
+            padding: 0.6rem 0.75rem;
+            scroll-padding-inline: 0.75rem;
             button {
                 flex: none;
-                min-height: 44px;
-                padding: 0 1rem;
+                min-height: 36px;
+                padding: 0 0.9rem;
+                border: 0;
+                border-radius: 18px;
+                background: color-mix(in srgb, var(--fg) 7%, transparent);
+                color: var(--fg);
+                font-size: 0.95rem;
+                &.active {
+                    margin: 0;
+                    background: var(--button-primary-bg, #2563eb);
+                    color: #fff;
+                }
             }
         }
         .content {

@@ -222,6 +222,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         padding-top: 0.25rem;
     }
 
+    /* tablets: windows use most of the tall screen rather than a desktop-sized
+       box with its own scrolling, with the rounder corners of the touch pages */
+    :global(:where([data-layout="tablet"])) .app-window {
+        &:not(.size-full) {
+            border-radius: 14px;
+        }
+        &.size-md,
+        &.size-lg {
+            height: min(60rem, calc(var(--app-height, 100dvh) - 4rem));
+        }
+    }
+
     :global(:where([data-layout="phone"])) {
         .app-window:not(.size-sm) {
             width: 100vw;

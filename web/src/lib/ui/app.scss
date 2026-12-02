@@ -143,3 +143,46 @@ button {
         margin: 0;
     }
 }
+
+/* Touch screens: the forms in windows and dialogs (preferences, fields, custom
+   study, export...) with boxes, buttons and fields a finger can hit. :where()
+   keeps them below each component's own rules. */
+:where([data-layout="phone"], [data-layout="tablet"]) :where(.app-window, .dialog) {
+    :where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]) {
+        flex: none;
+        width: 1.25rem;
+        height: 1.25rem;
+        margin-block: 0;
+    }
+
+    :where(label:has(> input:is([type="checkbox"], [type="radio"]))) {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-height: 40px;
+    }
+
+    :where(.btn) {
+        min-height: 44px;
+        padding-inline: 1rem;
+    }
+
+    :where(.btn-sm) {
+        min-height: 36px;
+    }
+
+    :where(.form-control, .form-select, select:not([size]), input[type="text"], input[type="number"], input[type="search"]) {
+        min-height: 40px;
+    }
+
+    :where(select[size] option) {
+        padding: 0.6rem 0.5rem;
+    }
+}
+
+:where([data-layout="phone"]) :where(.app-window, .dialog) {
+    // 16px keeps iOS from zooming in on a focused field
+    :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+        font-size: max(16px, 1em);
+    }
+}

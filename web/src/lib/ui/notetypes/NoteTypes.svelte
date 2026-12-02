@@ -12,6 +12,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import { askUser, chooseFrom, getText, openForm, showInfo } from "$web/app/dialogs";
     import { decodeJson64 } from "$web/app/json64";
+    import { layout } from "$web/app/layout";
+    import { popupMenu, type MenuEntry } from "$web/app/menus";
     import {
         addNotetypeDict,
         blankNote,
@@ -37,6 +39,25 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let cleanup: (() => void) | null = null;
 
     const current = $derived(models.find((m) => m.id === selected) ?? null);
+    const touch = $derived($layout !== "desktop");
+
+    /** Touch screens: a tap on a note type offers what the side buttons do. */
+    function showActions(model: NotetypeNameIdUseCount, event: MouseEvent): void {
+        selected = model.id;
+        const items: MenuEntry[] = [
+            ...(fromMain
+                ? [
+                    { label: tr.notetypesFields(), action: () => void onFields() },
+                    { label: tr.notetypesCards(), action: () => void onCards() },
+                ]
+                : []),
+            { label: tr.notetypesOptions(), action: () => void onAdvanced() },
+            { label: tr.actionsRename(), action: () => void onRename() },
+            null,
+            { label: tr.actionsDelete(), action: () => void onDelete() },
+        ];
+        popupMenu(items, event.currentTarget as Element, { title: model.name });
+    }
 
     async function refresh(select: bigint | null = selected): Promise<void> {
         const out = await runOp(() => getNotetypeNamesAndCounts({}));
@@ -188,21 +209,32 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 </script>
 
-<div class="notetypes">
+<div class="notetypes" class:touch>
     <ul class="list" role="listbox" tabindex="0" aria-label={tr.notetypesNoteTypes()} onkeydown={onListKey}>
         {#each models as model (model.id)}
             <li
                 role="option"
                 aria-selected={model.id === selected}
                 class:selected={model.id === selected}
-                onclick={() => (selected = model.id)}
-                ondblclick={() => void onRename()}
+                onclick={(e) => (touch ? showActions(model, e) : (selected = model.id))}
+                ondblclick={() => !touch && void onRename()}
                 onkeydown={() => {}}
             >
-                {model.name} [{tr.browsingNoteCount({ count: model.useCount })}]
+                {#if touch}
+                    <span class="name">{model.name}</span>
+                    <span class="count">{tr.browsingNoteCount({ count: model.useCount })}</span>
+                    <span class="chevron" aria-hidden="true">›</span>
+                {:else}
+                    {model.name} [{tr.browsingNoteCount({ count: model.useCount })}]
+                {/if}
             </li>
         {/each}
     </ul>
+    {#if touch}
+        <div class="touch-buttons">
+            <button type="button" class="btn btn-primary" onclick={() => void onAdd()}>{tr.notetypesAddNoteType()}</button>
+        </div>
+    {:else}
     <div class="buttons">
         <button type="button" class="btn btn-secondary" onclick={() => void onAdd()}>{tr.actionsAdd()}</button>
         <button type="button" class="btn btn-secondary" disabled={!current} onclick={() => void onRename()}>
@@ -225,6 +257,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <span class="spacer"></span>
         <button type="button" class="btn btn-primary" onclick={() => win.close()}>{tr.actionsClose()}</button>
     </div>
+    {/if}
 </div>
 
 <style lang="scss">
@@ -260,6 +293,59 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         flex-direction: column;
         gap: 0.4rem;
         .spacer {
+            flex: 1;
+        }
+    }
+
+    /* touch screens: an inset list of two-line rows; a tap opens the row's actions */
+    .notetypes.touch {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+        .list {
+            border: 0;
+            border-radius: 12px;
+            background: var(--canvas-elevated, var(--canvas));
+            li {
+                display: grid;
+                grid-template-columns: 1fr auto;
+                grid-template-areas: "name chevron" "count chevron";
+                align-items: center;
+                min-height: 60px;
+                padding: 0.5rem 0.9rem;
+                cursor: pointer;
+                & + li {
+                    border-top: 1px solid var(--border-subtle);
+                }
+                &.selected {
+                    background: transparent;
+                }
+                &:active {
+                    background: var(--canvas-inset);
+                }
+            }
+        }
+        .name {
+            grid-area: name;
+            font-size: 1.05rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .count {
+            grid-area: count;
+            font-size: 0.85rem;
+            color: var(--fg-subtle);
+        }
+        .chevron {
+            grid-area: chevron;
+            font-size: 1.4rem;
+            color: var(--fg-faint, var(--fg-subtle));
+        }
+    }
+
+    .touch-buttons {
+        display: flex;
+        .btn {
             flex: 1;
         }
     }

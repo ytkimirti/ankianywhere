@@ -340,6 +340,42 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         gap: 0.5rem;
     }
 
+    /* touch screens: rows a finger can hit, the buttons in one even row */
+    :global(:where([data-layout="phone"], [data-layout="tablet"])) {
+        .top {
+            grid-template-columns: 1fr;
+        }
+        .list {
+            border-radius: 12px;
+            li {
+                display: flex;
+                align-items: center;
+                min-height: 48px;
+                padding: 0 0.9rem;
+                & + li {
+                    border-top: 1px solid var(--border-subtle);
+                }
+            }
+        }
+        .buttons {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            .btn {
+                padding-inline: 0.25rem;
+            }
+        }
+        .options {
+            border-radius: 12px;
+            label:not(.check) {
+                grid-template-columns: 1fr;
+                gap: 0.25rem;
+            }
+        }
+        .footer .btn {
+            flex: 1;
+        }
+    }
+
     @media (max-width: 600px) {
         .top {
             grid-template-columns: 1fr;

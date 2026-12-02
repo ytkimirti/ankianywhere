@@ -89,16 +89,105 @@
         }
     }
 
-    // a graph's own range choices
+    // a graph's own range choices, as pills like the page's range
     .graph label:has(> input[type="radio"]),
     .graph label:has(> input[type="checkbox"]) {
+        position: relative;
         display: inline-flex;
         align-items: center;
         min-height: 32px;
-        padding-inline: 4px;
+        padding: 0 11px;
+        margin: 3px 2px;
+        border-radius: 16px;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        font-size: 14px;
+        white-space: nowrap;
+        cursor: pointer;
+        &:has(input:checked) {
+            background: var(--button-primary-bg);
+            color: #fff;
+        }
         input {
-            width: 18px;
-            height: 18px;
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+    }
+
+    // deck options and other pages: dropdowns, their menus and buttons
+    .select-container {
+        min-height: 40px;
+        .label {
+            display: flex;
+            align-items: center;
+        }
+    }
+
+    .spin-box input {
+        min-height: 36px;
+    }
+
+    .dropdown-item {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+    }
+
+    .label-button,
+    .icon-button {
+        min-height: 40px;
+    }
+
+    // the Preset / This deck / Today only tabs above a daily limit
+    ul:has(> li.active > button) > li > button {
+        min-height: 32px;
+        padding-inline: 10px;
+    }
+
+    // the editor's footer: Add takes the free width, the others stay compact
+    .action-buttons {
+        flex-wrap: wrap;
+        row-gap: 6px;
+        .label-button {
+            min-height: 44px;
+        }
+    }
+}
+
+[data-layout="phone"] {
+    .action-buttons {
+        flex-direction: row !important;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 6px;
+        .action-button {
+            margin: 0;
+        }
+        .action-text {
+            margin: 0 0.25rem;
+        }
+        // Help, Close, History, Add in the markup: Add goes last and takes
+        // the free width, the others look secondary
+        .action-button:last-child:not(:first-child) {
+            order: 9;
+            flex: 1;
+            .label-button {
+                width: 100%;
+                font-weight: 600;
+            }
+        }
+        .action-button:not(:last-child) .label-button:not(:disabled) {
+            background: color-mix(in srgb, var(--fg) 8%, transparent);
+            color: var(--fg);
+        }
+        .action-button:nth-child(1) {
+            order: 3;
+        }
+        .action-button:nth-child(2) {
+            order: 2;
+        }
+        .action-button:nth-child(3) {
+            order: 1;
         }
     }
 }
