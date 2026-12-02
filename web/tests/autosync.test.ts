@@ -5,7 +5,15 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { autoSyncBlock, autoSyncMinutesFrom, autoSyncWanted, WAIT_FOR_USER } from "../src/lib/app/autosync";
+import {
+    AUTO_SYNC_QUIET_MS,
+    autoSyncBlock,
+    autoSyncDue,
+    autoSyncMinutesFrom,
+    autoSyncWanted,
+    DEFAULT_AUTO_SYNC_MINUTES,
+    WAIT_FOR_USER,
+} from "../src/lib/app/autosync";
 
 const free = (over = {}) => ({
     profileOpen: true,
@@ -77,16 +85,63 @@ describe("autoSyncWanted", () => {
     });
 });
 
+describe("autoSyncDue", () => {
+    const MIN = 60_000;
+    const due = (over = {}) =>
+        autoSyncDue({
+            trigger: "idle",
+            pull: false,
+            localChanges: true,
+            now: 100 * MIN,
+            lastChangeAt: 100 * MIN,
+            firstChangeAt: 100 * MIN,
+            maxWaitMs: DEFAULT_AUTO_SYNC_MINUTES * MIN,
+            ...over,
+        });
+
+    test("changes rest 5 minutes first, so they can be undone", () => {
+        expect(AUTO_SYNC_QUIET_MS).toBe(5 * MIN);
+        expect(due({ lastChangeAt: 99 * MIN })).toBe(false);
+        expect(due({ lastChangeAt: 95 * MIN + 1 })).toBe(false);
+        expect(due({ lastChangeAt: 95 * MIN, firstChangeAt: 95 * MIN })).toBe(true);
+        for (const trigger of ["idle", "periodic", "retry", "online", "visible"]) {
+            expect(due({ trigger, lastChangeAt: 98 * MIN })).toBe(false);
+        }
+    });
+
+    test("a long session of changes still syncs every 15 minutes", () => {
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 86 * MIN })).toBe(false);
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 85 * MIN })).toBe(true);
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 90 * MIN, maxWaitMs: 10 * MIN })).toBe(true);
+    });
+
+    test("leaving the page, or coming back after a while, syncs at once", () => {
+        expect(due({ trigger: "hidden" })).toBe(true);
+        expect(due({ trigger: "hiddenRetry" })).toBe(true);
+        expect(due({ trigger: "visible", pull: true })).toBe(true);
+        expect(due({ trigger: "online", pull: true })).toBe(true);
+    });
+
+    test("without changes here there is nothing to undo", () => {
+        expect(due({ localChanges: false })).toBe(true);
+    });
+});
+
 describe("autoSyncMinutesFrom", () => {
     test("keeps the preference sensible", () => {
-        expect(autoSyncMinutesFrom(5)).toBe(5);
+        expect(autoSyncMinutesFrom(15)).toBe(15);
         expect(autoSyncMinutesFrom("10")).toBe(10);
         expect(autoSyncMinutesFrom(0)).toBe(0);
         expect(autoSyncMinutesFrom(-3)).toBe(0);
         expect(autoSyncMinutesFrom(null)).toBe(0);
         expect(autoSyncMinutesFrom(undefined)).toBe(0);
         expect(autoSyncMinutesFrom("x")).toBe(0);
-        expect(autoSyncMinutesFrom(2.4)).toBe(2);
+        expect(autoSyncMinutesFrom(7.4)).toBe(7);
         expect(autoSyncMinutesFrom(5000)).toBe(999);
+    });
+
+    test("never shorter than the time changes rest", () => {
+        expect(autoSyncMinutesFrom(1)).toBe(5);
+        expect(autoSyncMinutesFrom(4)).toBe(5);
     });
 });

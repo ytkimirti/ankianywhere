@@ -11,7 +11,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { onDestroy, onMount } from "svelte";
 
     import { onOpenBackup } from "$web/app/actions";
-    import { autoSyncMinutesFrom, DEFAULT_AUTO_SYNC_MINUTES } from "$web/app/autosync";
+    import { autoSyncMinutesFrom, DEFAULT_AUTO_SYNC_MINUTES, MIN_AUTO_SYNC_MINUTES } from "$web/app/autosync";
     import { askUser, showInfo, showWarning } from "$web/app/dialogs";
     import { requestPersistentStorage, STORAGE_WARNING, storagePersisted } from "$web/app/pwa";
     import { getMeta, getProfileConfig, setMeta, setProfileConfig, setSchemaModified } from "$web/app/profiles";
@@ -413,13 +413,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </label>
                 <label class="check indent">
                     <input type="checkbox" bind:checked={syncWhileOpen} disabled={!autoSync} />
-                    Also sync while open, soon after changes and when you leave the app
+                    Also sync while open: when you leave the app, and once changes rest 5 minutes, so they can
+                    still be undone
                 </label>
                 <label class="inline indent">
-                    Sync waiting changes every
+                    During a long session, sync at least every
                     <input
                         type="number"
-                        min="1"
+                        min={MIN_AUTO_SYNC_MINUTES}
                         max="999"
                         bind:value={syncWhileOpenMinutes}
                         disabled={!autoSync || !syncWhileOpen}
