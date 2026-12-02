@@ -102,6 +102,14 @@ export async function withProgress<T>(
     }
 }
 
+let cancels = 0;
+
 export function cancelProgress(): void {
+    cancels++;
     getEngine().abort();
+}
+
+/** How many times Cancel was pressed, so a caller can tell whether it was during its operation. */
+export function progressCancels(): number {
+    return cancels;
 }

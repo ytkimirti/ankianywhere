@@ -55,7 +55,7 @@ import { openMenus } from "./menus";
 import { onOpChanges } from "./ops";
 import { backupBeforeChange, backupNow, currentProfile, forceMediaResync, getProfileConfig, setProfileConfig } from "./profiles";
 import { requestPersistentStorage, storagePersisted } from "./pwa";
-import { progressState, withProgress } from "./progress";
+import { progressCancels, progressState, withProgress } from "./progress";
 import { reviewer, reviewerState } from "./reviewer";
 import { lastUserInputAt, syncWaiters, waitOnSyncFor, watchUserInput } from "./syncwait";
 import { closeAllWindows, windows } from "./windows";
@@ -262,12 +262,17 @@ export async function syncCollectionAndMedia(options: { background?: boolean } =
             return;
         }
         queuedSync ??= (async () => {
+            let cancelled = false;
             while (runningSync) {
                 // a background one shows its progress, with Cancel, while this waits
                 await waitOnSyncFor(runningSync);
+                // which cancels this one too
+                cancelled ||= backgroundCancelled;
             }
             queuedSync = null;
-            await startSync(false);
+            if (!cancelled) {
+                await startSync(false);
+            }
         })();
         return queuedSync;
     }
@@ -276,6 +281,17 @@ export async function syncCollectionAndMedia(options: { background?: boolean } =
 
 /** A sync asked for while another ran; it runs once that one is done. */
 let queuedSync: Promise<void> | null = null;
+/** Cancel was pressed during the last background sync (its request may then fail as a network error). */
+let backgroundCancelled = false;
+
+/**
+ * During a background sync, whether leaving now would drop something the
+ * user started: a sync they asked for, an answer, or a request (an import, a
+ * save) waiting behind it. Its progress window opens only for those.
+ */
+export function userWaitsBehindSync(): boolean {
+    return !!queuedSync || syncWaiters() > 0 || getEngine().busyRequests() > 1 || get(progressState) !== null;
+}
 
 /**
  * What a sync has to tell the user. One the user started shows it at once; a
@@ -297,6 +313,7 @@ async function startSync(background: boolean): Promise<void> {
             await show();
         }
     };
+    const cancelsBefore = progressCancels();
     const run = syncCollectionRun(auth, background, tell);
     runningSync = run;
     const stopWatching = background ? showProgressIfWaitedOn(run) : null;
@@ -304,12 +321,31 @@ async function startSync(background: boolean): Promise<void> {
         await run;
     } finally {
         runningSync = null;
+        backgroundCancelled = background && progressCancels() > cancelsBefore;
         // its progress is closed before anything is said
         await stopWatching?.();
     }
     for (const show of notices) {
         await show();
     }
+    showServerMessageWhenFree();
+}
+
+/** AnkiWeb's notices shown this session, and one from a background sync waiting until the user is free. */
+const shownServerMessages = new Set<string>();
+let pendingServerMessage: string | null = null;
+
+function showServerMessageWhenFree(): void {
+    const message = pendingServerMessage;
+    // after the sync is done, its waiters released and its progress closed
+    const busy = runningSync !== null || get(windows).length > 0 || get(dialogs).length > 0
+        || get(openMenus).length > 0 || get(progressState) !== null;
+    if (!message || busy || document.visibilityState === "hidden") {
+        return;
+    }
+    pendingServerMessage = null;
+    shownServerMessages.add(message);
+    void showInfo(message, { html: true });
 }
 
 /**
@@ -421,9 +457,13 @@ async function syncCollectionInner(auth: SyncAuth, background: boolean, tell: Te
         auth.endpoint = out.newEndpoint;
     }
     const serverMessage = out.serverMessage;
-    if (serverMessage) {
-        // AnkiWeb's notices about the account, which desktop shows after its automatic syncs too
-        await tell(() => showInfo(serverMessage, { html: true }));
+    if (serverMessage && !background) {
+        shownServerMessages.add(serverMessage);
+        await showInfo(serverMessage, { html: true });
+    } else if (serverMessage && !shownServerMessages.has(serverMessage)) {
+        // AnkiWeb's notices about the account, which desktop shows after its automatic syncs too; once a
+        // session, as AnkiWeb may repeat one at every sync, and not over what the user has open
+        pendingServerMessage = serverMessage;
     }
     if (out.required === SyncCollectionResponse_ChangesRequired.NO_CHANGES) {
         if (withMedia) {
@@ -855,6 +895,8 @@ let localChanges = false;
 /** When the last change, and the first since the last sync, were made. */
 let lastChangeAt = 0;
 let firstChangeAt = 0;
+/** When the last change was made in the reviewer (an answer, say), whose undo the long-session cap spares. */
+let lastReviewChangeAt = 0;
 /** When the page was last hidden, and the connection last lost, if it is still. */
 let hiddenAt: number | null = null;
 let offlineAt: number | null = null;
@@ -910,6 +952,7 @@ export function stopAutoSyncTimer(): void {
     }
     localChanges = wantPull = fullSyncPending = false;
     deferred = null;
+    pendingServerMessage = null;
     backgroundFailures = 0;
     backoffUntil = 0;
 }
@@ -961,6 +1004,7 @@ export async function autoSync(trigger: AutoSyncTrigger, options: { away?: boole
             now: Date.now(),
             lastChangeAt,
             firstChangeAt,
+            lastReviewChangeAt,
             maxWaitMs: autoSyncMinutes() * 60_000,
         });
     // the timer set at the last change, or the next tick, comes back for it
@@ -1069,6 +1113,9 @@ export function watchForChanges(): void {
             }
             localChanges = true;
             lastChangeAt = now;
+            if (get(mainState) === "review") {
+                lastReviewChangeAt = now;
+            }
             if (statusTimer) {
                 clearTimeout(statusTimer);
             }
@@ -1105,6 +1152,7 @@ export function watchForChanges(): void {
                 // the user is back, so their changes rest first like any others
                 deferred = "changes";
             }
+            showServerMessageWhenFree();
             void autoSync("visible", { away });
         }
     });
@@ -1120,7 +1168,10 @@ export function watchForChanges(): void {
     });
     // a sync that waited for the user runs once they are done
     for (const store of [mainState, windows, dialogs, openMenus, progressState, syncState, reviewerState]) {
-        store.subscribe(() => retryWhenFree());
+        store.subscribe(() => {
+            retryWhenFree();
+            showServerMessageWhenFree();
+        });
     }
 }
 

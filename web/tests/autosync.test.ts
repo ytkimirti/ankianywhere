@@ -98,6 +98,7 @@ describe("autoSyncDue", () => {
             now: 100 * MIN,
             lastChangeAt: 100 * MIN,
             firstChangeAt: 100 * MIN,
+            lastReviewChangeAt: 0,
             maxWaitMs: DEFAULT_AUTO_SYNC_MINUTES * MIN,
             ...over,
         });
@@ -116,6 +117,17 @@ describe("autoSyncDue", () => {
         expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 86 * MIN })).toBe(false);
         expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 85 * MIN })).toBe(true);
         expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 90 * MIN, maxWaitMs: 10 * MIN })).toBe(true);
+    });
+
+    test("answers rest 5 minutes even after a review longer than that", () => {
+        // 20 minutes of answers, the last one a minute ago: leaving the reviewer keeps their undo
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 80 * MIN, lastReviewChangeAt: 99 * MIN })).toBe(false);
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 80 * MIN, lastReviewChangeAt: 95 * MIN + 1 })).toBe(false);
+        expect(due({ lastChangeAt: 95 * MIN, firstChangeAt: 80 * MIN, lastReviewChangeAt: 95 * MIN })).toBe(true);
+        // edits since the answers rested keep the cap
+        expect(due({ lastChangeAt: 99 * MIN, firstChangeAt: 80 * MIN, lastReviewChangeAt: 95 * MIN })).toBe(true);
+        // leaving the page still syncs them
+        expect(due({ trigger: "hidden", hidden: true, lastReviewChangeAt: 99 * MIN })).toBe(true);
     });
 
     test("leaving the page syncs at once, but only while it is hidden", () => {

@@ -20,7 +20,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { progressState } from "$web/app/progress";
     import { currentProfile } from "$web/app/profiles";
     import { mainWindowBlocked } from "$web/app/shortcuts";
-    import { syncState } from "$web/app/sync";
+    import { syncState, userWaitsBehindSync } from "$web/app/sync";
 
     import DeckBrowser from "./DeckBrowser.svelte";
     import DialogHost from "./DialogHost.svelte";
@@ -301,9 +301,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     /** Leaving now would lose work or cut short a sync, import or export. */
     function onBeforeUnload(event: BeforeUnloadEvent): void {
         // a sync the app started on its own (as the page hides, say) is no
-        // reason to ask; nor is the engine or progress it occupies
-        const ownSync = $syncState.syncing && $syncState.background;
-        const working = !ownSync && ($syncState.syncing || !!$progressState || engineBusy());
+        // reason to ask, unless something the user started waits behind it
+        const working = $syncState.syncing && $syncState.background
+            ? userWaitsBehindSync()
+            : $syncState.syncing || !!$progressState || engineBusy();
         if (working || addCardsHasInput()) {
             event.preventDefault();
             event.returnValue = "";

@@ -100,8 +100,10 @@ export function autoSyncWanted(
  * Whether changes made here may sync now, as far as undo goes: the page is
  * hidden as this runs, so it may never be shown again, or the changes have
  * rested long enough, or have waited `maxWaitMs` during a long session of
- * changes. Without changes here there is nothing to undo, so other devices'
- * changes can be fetched at any time.
+ * changes. Answers rest anyway: a long review would otherwise sync as soon
+ * as the user leaves it, dropping the undo of the last answers. Without
+ * changes here there is nothing to undo, so other devices' changes can be
+ * fetched at any time.
  */
 export function autoSyncDue(options: {
     trigger: AutoSyncTrigger;
@@ -110,13 +112,18 @@ export function autoSyncDue(options: {
     now: number;
     lastChangeAt: number;
     firstChangeAt: number;
+    /** The last change made in the reviewer, such as an answer. */
+    lastReviewChangeAt: number;
     maxWaitMs: number;
 }): boolean {
     const o = options;
     if (!o.localChanges || ((o.trigger === "hidden" || o.trigger === "hiddenRetry") && o.hidden)) {
         return true;
     }
-    return o.now - o.lastChangeAt >= AUTO_SYNC_QUIET_MS || o.now - o.firstChangeAt >= o.maxWaitMs;
+    if (o.now - o.lastChangeAt >= AUTO_SYNC_QUIET_MS) {
+        return true;
+    }
+    return o.now - o.firstChangeAt >= o.maxWaitMs && o.now - o.lastReviewChangeAt >= AUTO_SYNC_QUIET_MS;
 }
 
 /** After background syncs failed in a row, the next waits this long: a network that hangs would hold the app. */

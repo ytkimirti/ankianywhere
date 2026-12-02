@@ -272,10 +272,11 @@ Card HTML can still call `pycmd("myplugin:...")`; handle it with
   while open (`src/lib/app/autosync.ts`): at once when the page is hidden,
   once changes have rested 5 minutes (a sync drops the undo steps, so this
   leaves time to undo), at least every 15 minutes during a long session of
-  changes, and on coming back online or into view after 10 minutes away. It
+  changes (answers still rest 5 minutes), and on coming back online or into view after 10 minutes away. It
   waits while a card is reviewed in view or a window, dialog or menu is open,
   shows its progress only if something the user does has to wait for it, never
-  runs a one-way sync, and reports errors in the sync panel. Preferences turns
+  runs a one-way sync, and reports errors in the sync panel. AnkiWeb's
+  messages from these syncs show once a session, when nothing is open. Preferences turns
   it off or sets the longest wait.
 - Safari has no `credentialless` embedding, so cards there can only show
   images from other sites that send `Cross-Origin-Resource-Policy` headers.

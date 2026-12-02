@@ -52,13 +52,15 @@ function heldSync() {
     return promise;
 }
 
+let engineRequests = 1;
+let abortError = interrupted;
 const engine = {
-    busyRequests: () => 1,
+    busyRequests: () => engineRequests,
     waitIdle: async () => {},
     setNetworkTimeout: () => {},
     onProgress: () => () => {},
     onBackground: () => () => {},
-    abort: () => pending?.reject(interrupted()),
+    abort: () => pending?.reject(abortError()),
 };
 
 mock.module("@generated/backend", () => ({
@@ -99,7 +101,8 @@ mock.module("../src/lib/app/reviewer", () => ({
     reviewer: { beforeSync: async () => null, afterSync: async () => {}, state: null },
     reviewerState: writable(null),
 }));
-mock.module("../src/lib/app/windows", () => ({ closeAllWindows: async () => true, windows: writable([]) }));
+const windows = writable([]);
+mock.module("../src/lib/app/windows", () => ({ closeAllWindows: async () => true, windows }));
 
 const sync = await import("../src/lib/app/sync");
 const { cancelProgress, progressState } = await import("../src/lib/app/progress");
@@ -199,6 +202,78 @@ describe("a background sync", () => {
         expect(get(progressState)).toBeNull();
         expect(get(sync.syncState).syncing).toBe(false);
         expect(calls.dialogs).toEqual([]);
+    });
+});
+
+describe("a Sync the user pressed during a background sync", () => {
+    test("is cancelled with it from the progress window", async () => {
+        // a request cut off mid-transfer fails as a network error
+        abortError = networkError;
+        nextSync = heldSync;
+        const background = sync.syncCollectionAndMedia({ background: true });
+        const pressed = sync.syncCollectionAndMedia();
+        await sleep(600);
+        expect(get(progressState)?.cancellable).toBe(true);
+        cancelProgress();
+        await Promise.all([background, pressed]);
+        abortError = interrupted;
+        expect(calls.syncCollection).toBe(1);
+        expect(get(progressState)).toBeNull();
+    });
+
+    test("runs after it otherwise", async () => {
+        nextSync = heldSync;
+        const background = sync.syncCollectionAndMedia({ background: true });
+        const pressed = sync.syncCollectionAndMedia();
+        await sleep(50);
+        nextSync = () => Promise.resolve(syncOk());
+        pending.resolve(syncOk());
+        await Promise.all([background, pressed]);
+        expect(calls.syncCollection).toBe(2);
+    });
+});
+
+describe("leaving during a background sync", () => {
+    afterEach(() => (engineRequests = 1));
+
+    test("asks only when something the user started waits behind it", async () => {
+        nextSync = heldSync;
+        const background = sync.syncCollectionAndMedia({ background: true });
+        await sleep(50);
+        expect(sync.userWaitsBehindSync()).toBe(false);
+        // an import or a save waits in the engine
+        engineRequests = 2;
+        expect(sync.userWaitsBehindSync()).toBe(true);
+        engineRequests = 1;
+        // a Sync the user pressed
+        const pressed = sync.syncCollectionAndMedia();
+        expect(sync.userWaitsBehindSync()).toBe(true);
+        nextSync = () => Promise.resolve(syncOk());
+        pending.resolve(syncOk());
+        await Promise.all([background, pressed]);
+    });
+});
+
+describe("AnkiWeb's messages", () => {
+    const withMessage = (serverMessage) => () => Promise.resolve({ ...syncOk(), serverMessage });
+
+    test("from background syncs show once a session", async () => {
+        nextSync = withMessage("once");
+        await sync.syncCollectionAndMedia({ background: true });
+        await sync.syncCollectionAndMedia({ background: true });
+        expect(calls.dialogs.map((d) => d.text)).toEqual(["once"]);
+        // a sync the user started shows it again
+        await sync.syncCollectionAndMedia();
+        expect(calls.dialogs.map((d) => d.text)).toEqual(["once", "once"]);
+    });
+
+    test("wait until no window is open", async () => {
+        windows.set([{ id: 1 }]);
+        nextSync = withMessage("later");
+        await sync.syncCollectionAndMedia({ background: true });
+        expect(calls.dialogs).toEqual([]);
+        windows.set([]);
+        expect(calls.dialogs.map((d) => d.text)).toEqual(["later"]);
     });
 });
 
