@@ -1009,6 +1009,21 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             padding: 0.4rem 0.75rem;
         }
     }
+    @media (max-width: 374px) {
+        // the smallest phones: the search gets a row of its own
+        .browser:not(.desktop) {
+            .toolbar {
+                flex-wrap: wrap;
+            }
+            .search {
+                order: 1;
+                flex-basis: 100%;
+            }
+            .mode {
+                margin-inline-start: auto;
+            }
+        }
+    }
 
     @media (max-width: 899px) {
         .browser:not(.desktop) .drawer-backdrop {
